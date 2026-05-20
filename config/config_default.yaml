@@ -1,0 +1,9 @@
+# 模型配置
+
+LLM_config:
+  api: "https://api.deepseek.com"
+  key: "sk-25b125bc2a9a46c080907ca1cb164366"
+  model: "deepseek-v4-pro"
+
+
+

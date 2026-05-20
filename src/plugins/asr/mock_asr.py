@@ -1,0 +1,11 @@
+from __future__ import annotations
+
+from .base import BaseASR
+
+
+class MockASR(BaseASR):
+    name = "asr.mock"
+
+    def transcribe(self, audio: bytes, **kwargs) -> str:
+        size = len(audio) if audio else 0
+        return f"（模拟转写：来自 {size} 字节音频的一句话）你好，今天天气不错。"
