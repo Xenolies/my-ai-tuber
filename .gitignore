@@ -19,6 +19,7 @@
 __pycache__/
 *.pyc
 outputs/
+output/
 /config/config.yaml
 /models/asr/._____temp/
 /models/asr/.msc
@@ -43,3 +44,6 @@ outputs/
 /Live2d/MO操作指南.pdf
 /Live2d/MO注意事项.txt
 /Live2d/覆盖操作说明.txt
+/CLAUDE.md
+/.claude/
+/Live2d/MO.v1.3.3

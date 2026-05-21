@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>铃可 · Live2D 对话</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div id="stage-wrap">
+    <canvas id="stage"></canvas>
+
+    <div id="hud">
+      <div id="emotion-chip">情绪：<span id="emotion">—</span></div>
+      <div id="subtitle"></div>
+    </div>
+
+    <div id="motion-panel">
+      <span class="label">Motion 测试</span>
+      <button class="motion-btn" data-motion="1">1</button>
+      <button class="motion-btn" data-motion="2">2</button>
+      <button class="motion-btn" data-motion="3">3</button>
+      <button class="motion-btn" data-motion="stop">停止</button>
+    </div>
+
+    <div id="input-bar">
+      <input id="msg" type="text" placeholder="对铃可说点什么…（Enter 发送）" autocomplete="off" />
+      <button id="send">发送</button>
+    </div>
+
+    <div id="log" hidden></div>
+  </div>
+
+  <!-- Cubism 4 Core（.moc3 必需，本地化以避免 CDN 失效） -->
+  <script src="/static/vendor/live2dcubismcore.min.js"></script>
+  <!-- PixiJS v6 -->
+  <script src="https://cdn.jsdelivr.net/npm/pixi.js@6.5.10/dist/browser/pixi.min.js"></script>
+  <!-- pixi-live2d-display（含 Cubism 4 适配） -->
+  <script src="https://cdn.jsdelivr.net/npm/pixi-live2d-display@0.4.0/dist/cubism4.min.js"></script>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import importlib
+
 from .base_plugin import BasePlugin
 from .message import Message
 
@@ -34,3 +36,13 @@ class PluginManager:
 
     def list(self) -> list[str]:
         return list(self._plugins.keys())
+
+    def register_from_config(self, plugin_config: dict) -> None:
+        for kind, cfg in plugin_config.items():
+            class_path = cfg["class"]
+            params = cfg.get("params", {})
+            module_path, class_name = class_path.rsplit(".", 1)
+            module = importlib.import_module(module_path)
+            cls = getattr(module, class_name)
+            plugin = cls(**params)
+            self.register(plugin)

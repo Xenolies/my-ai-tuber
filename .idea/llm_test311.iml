@@ -6,6 +6,9 @@
       <excludeFolder url="file://$MODULE_DIR$/Live2d/MO.v1.3.3" />
       <excludeFolder url="file://$MODULE_DIR$/models/asr/._____temp" />
       <excludeFolder url="file://$MODULE_DIR$/models/llm/._____temp" />
+      <excludeFolder url="file://$MODULE_DIR$/.claude" />
+      <excludeFolder url="file://$MODULE_DIR$/Live2d" />
+      <excludeFolder url="file://$MODULE_DIR$/output" />
     </content>
     <orderEntry type="inheritedJdk" />
     <orderEntry type="sourceFolder" forTests="false" />
