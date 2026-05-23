@@ -3,7 +3,19 @@
 // 流程：fetch('/chat/stream') → 边收 emotion/text 事件 → 拿到 done.clean_text → fetch('/tts') → 播放 mp3
 // 当前阶段：emotion 仅作 UI 切换；尚未驱动 Live2D motion / 参数。
 
-const MODEL_URL = "/live2d-assets/MO.v1.3.3/MO.model3.json";
+const MODEL_URL = "/live2d-assets/LiveroiD_A-Y01/LiveroiD_A-Y01.model3.json";
+
+// 情绪标签 → 表情名映射（4 表情覆盖 8 情绪，剩余复用最接近的）
+const EMOTION_TO_EXPRESSION = {
+  "害羞": "blush",
+  "撒娇": "blush",
+  "开心": "blush",
+  "平静": "cool",
+  "疑惑": "worried",
+  "安慰": "worried",
+  "关心": "browLink",
+  "惊讶": "browLink",
+};
 
 const $ = (id) => document.getElementById(id);
 const stage = $("stage");
@@ -61,7 +73,43 @@ function setEmotion(tag) {
   void emotionChip.offsetWidth;
   emotionChip.classList.add("pulse");
   console.log("[emotion]", tag);
-  // TODO: 这里以后接 motion 或 ParamXxx
+
+  // 切换表情
+  const expName = EMOTION_TO_EXPRESSION[tag];
+  if (expName) applyExpression(expName);
+}
+
+function applyExpression(name) {
+  if (!live2dModel) return;
+  const mgr = live2dModel.internalModel.motionManager.expressionManager;
+  if (!mgr) {
+    console.warn("[expression] expressionManager 不存在");
+    return;
+  }
+  // pixi-live2d-display 0.4.x：用 setExpression(name|index|null)
+  const fn = live2dModel.setExpression
+    ? live2dModel.setExpression.bind(live2dModel)
+    : (n) => mgr.setExpression(n);
+  Promise.resolve(fn(name))
+    .then((ok) => console.log("[expression]", name, "ok?", ok, "defs:", mgr.definitions?.map((d) => d.Name)))
+    .catch((e) => console.warn("[expression] 切换失败", name, e));
+}
+
+function resetExpression() {
+  if (!live2dModel) return;
+  const mgr = live2dModel.internalModel.motionManager.expressionManager;
+  if (!mgr) return;
+  try {
+    // 0.4.x：传 -1 或 null 复位（实测传 -1 更稳）
+    if (typeof mgr.resetExpression === "function") {
+      mgr.resetExpression();
+    } else if (live2dModel.setExpression) {
+      live2dModel.setExpression(-1);
+    }
+    console.log("[expression] 已清除");
+  } catch (e) {
+    console.warn(e);
+  }
 }
 
 function appendSubtitle(delta) {
@@ -164,57 +212,14 @@ msg.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.isComposing) handleSend();
 });
 
-// ---- Motion 测试面板 ----
-const MOTION_BASE = "/live2d-assets/MO.v1.3.3/motion";
-const motionCache = new Map();
-
-async function loadMotion(idx) {
-  if (motionCache.has(idx)) return motionCache.get(idx);
-  const resp = await fetch(`${MOTION_BASE}/${idx}.motion3.json`);
-  if (!resp.ok) throw new Error(`motion ${idx} HTTP ${resp.status}`);
-  const json = await resp.json();
-  motionCache.set(idx, json);
-  return json;
-}
-
-async function playMotion(idx) {
-  if (!live2dModel) return;
-  try {
-    const json = await loadMotion(idx);
-    // 用 pixi-live2d-display 内部的 motionManager.startMotion 直接喂 motion 数据
-    // 兼容：不同版本 API 名略有差异
-    const mm = live2dModel.internalModel.motionManager;
-    // 优先用底层 motion factory 自己构造 CubismMotion 再 startMotion
-    const Core = window.Live2DCubismFramework || window.Live2DCubismCore;
-    // 直接走 pixi-live2d-display 的快捷入口：把 motion JSON 转成 motion 实例
-    const motion = mm.motionFactory
-      ? mm.motionFactory.create(json)
-      : (mm._cubismMotionFactory && mm._cubismMotionFactory.create(json));
-    if (motion && mm.startMotion) {
-      mm.startMotion(motion);
-    } else if (mm._startMotion) {
-      mm._startMotion(motion);
-    } else {
-      throw new Error("找不到 motionManager.startMotion");
-    }
-    console.log("[motion]", idx, "started");
-  } catch (e) {
-    console.error("[motion] 播放失败", e);
-  }
-}
-
-function stopAllMotions() {
-  if (!live2dModel) return;
-  const mm = live2dModel.internalModel.motionManager;
-  if (mm.stopAllMotions) mm.stopAllMotions();
-  console.log("[motion] stop");
-}
+// ---- Expression 测试面板 ----
+const EXPRESSIONS = ["blush", "browLink", "cool", "worried"];
 
 document.querySelectorAll(".motion-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     const v = btn.dataset.motion;
-    if (v === "stop") stopAllMotions();
-    else playMotion(v);
+    if (v === "stop") resetExpression();
+    else applyExpression(v);
   });
 });
 
