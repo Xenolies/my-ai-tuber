@@ -1,0 +1,339 @@
+"""Milvus Lite + 本地小模型的长期记忆实现。
+
+设计要点：
+  - 后端：MilvusClient(uri=db_path)，单文件 SQLite-like 存储，无外部依赖
+  - embedder：BGE-small（或同类）BasePlugin 外的工具类，存储维度由 embed_dim 决定
+  - summarizer：可选，lazy load；turn 类入库前过一道摘要，manual/auto_pick 直接入库
+  - 并发：所有 store/recall 走单 Lock 串行（Milvus Lite 不耐并发）
+  - 启动维度检查：collection 已存在但维度与配置 mismatch 时直接抛错提示手删 db
+"""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from typing import Any
+
+from .base import BaseMemory
+from .embedder import LocalEmbedder
+from .summarizer import LocalSummarizer
+
+logger = logging.getLogger(__name__)
+
+
+class MilvusMemory(BaseMemory):
+    name = "memory.milvus"
+
+    def __init__(
+        self,
+        db_path: str = "./data/memory.db",
+        collection: str = "long_term",
+        embed_model_path: str = "BAAI/bge-small-zh-v1.5",
+        embed_dim: int = 512,
+        embed_device: str = "cpu",
+        summarize_enabled: bool = True,
+        summarizer_model_path: str | None = None,
+        summarizer_device: str = "cpu",
+        summarizer_max_new_tokens: int = 80,
+        summary_min_chars: int = 80,
+        max_content_chars: int = 2048,
+        name: str | None = None,
+    ) -> None:
+        super().__init__(name)
+        self._db_path = db_path
+        self._collection = collection
+        self._embed_dim = int(embed_dim)
+        self._summarize_enabled = bool(summarize_enabled) and bool(summarizer_model_path)
+        self._summary_min_chars = int(summary_min_chars)
+        self._max_content_chars = int(max_content_chars)
+
+        self._embedder = LocalEmbedder(model_path=embed_model_path, device=embed_device)
+        self._summarizer: LocalSummarizer | None = None
+        if self._summarize_enabled:
+            self._summarizer = LocalSummarizer(
+                model_path=summarizer_model_path,
+                device=summarizer_device,
+                max_new_tokens=summarizer_max_new_tokens,
+            )
+
+        self._client = None
+        self._lock = threading.Lock()  # Milvus Lite 单进程串行化
+
+    # ---- 生命周期 ----
+
+    def on_register(self) -> None:
+        """打开 Milvus Lite 文件 + 建 collection + 加载 embedder。
+
+        summarizer 故意不在这里 load——它体积大、加载慢，lazy 到首次用时再加载，
+        避免阻塞 uvicorn 启动。
+        """
+        try:
+            from pymilvus import DataType, MilvusClient
+        except ImportError as e:
+            raise RuntimeError(
+                "pymilvus 未安装；memory.milvus 插件需要 Milvus Lite。"
+                "请 pip install -r requirements.txt"
+            ) from e
+
+        import os
+        # 自动建上层目录，避免 "./data/memory.db" 因 ./data 不存在直接失败
+        db_dir = os.path.dirname(os.path.abspath(self._db_path))
+        if db_dir:
+            os.makedirs(db_dir, exist_ok=True)
+
+        self._embedder.load()
+        if self._embedder.dim and self._embedder.dim != self._embed_dim:
+            logger.warning(
+                "[memory] 配置 embed_dim=%d 与模型实际维度 %d 不一致，按模型实际值走",
+                self._embed_dim, self._embedder.dim,
+            )
+            self._embed_dim = self._embedder.dim
+
+        client = MilvusClient(uri=self._db_path)
+        if not client.has_collection(collection_name=self._collection):
+            schema = client.create_schema(auto_id=True, enable_dynamic_field=False)
+            schema.add_field("id", DataType.INT64, is_primary=True)
+            schema.add_field("content", DataType.VARCHAR, max_length=self._max_content_chars)
+            schema.add_field("kind", DataType.VARCHAR, max_length=32)
+            schema.add_field("ts", DataType.INT64)
+            schema.add_field("source_user", DataType.VARCHAR, max_length=64)
+            schema.add_field("embedding", DataType.FLOAT_VECTOR, dim=self._embed_dim)
+            index_params = client.prepare_index_params()
+            index_params.add_index(
+                field_name="embedding",
+                index_type="AUTOINDEX",
+                metric_type="IP",  # 归一化后的 IP 等价于 cosine
+            )
+            client.create_collection(
+                collection_name=self._collection,
+                schema=schema,
+                index_params=index_params,
+            )
+            logger.info("[memory] 已建 collection=%s dim=%d", self._collection, self._embed_dim)
+        else:
+            # 维度漂移检测：用户改了 embed_model_path 但旧库还在
+            try:
+                desc = client.describe_collection(collection_name=self._collection)
+                fields = desc.get("fields") or []
+                for f in fields:
+                    if f.get("name") == "embedding":
+                        params = f.get("params") or {}
+                        existing_dim = int(params.get("dim", 0))
+                        if existing_dim and existing_dim != self._embed_dim:
+                            raise RuntimeError(
+                                f"Milvus collection {self._collection!r} 已存在但维度"
+                                f"={existing_dim} 与当前 embed_dim={self._embed_dim} 不一致；"
+                                f"请手动删除 {self._db_path} 后重启"
+                            )
+                        break
+            except RuntimeError:
+                raise
+            except Exception as e:
+                logger.debug("[memory] 跳过维度检查: %s", e)
+
+        self._client = client
+        logger.info("[memory] MilvusMemory 就绪 db=%s collection=%s",
+                    self._db_path, self._collection)
+
+    def on_unregister(self) -> None:
+        if self._client is not None:
+            try:
+                self._client.close()
+            except Exception:
+                pass
+            self._client = None
+
+    # ---- 写入 / 召回 ----
+
+    def store(self, content: str, kind: str = "turn", meta: dict | None = None) -> str:
+        if self._client is None:
+            return ""
+        content = (content or "").strip()
+        if not content:
+            return ""
+
+        t0 = time.perf_counter()
+        meta = meta or {}
+        text = content
+        original_len = len(content)
+        summarized = False
+
+        # auto_pick：LLM 后处理判断"值得记吗"，不值得直接丢
+        if kind == "auto_pick":
+            if self._summarizer is None:
+                logger.info("[memory] auto_pick 收到但 summarizer 未配置，丢弃")
+                return ""
+            summary = self._summarizer.judge_and_summarize(
+                user=meta.get("user_text", ""),
+                assistant=meta.get("assistant_text", ""),
+            )
+            if not summary:
+                logger.info("[memory] auto_pick 判定不值得记忆，丢弃 (原文 %d 字)", original_len)
+                return ""
+            text = summary
+            summarized = True
+
+        # turn 类且开启摘要：过 summarizer。短对话或 summarizer 不可用时直接原文存。
+        elif (
+            kind == "turn"
+            and self._summarizer is not None
+            and len(content) >= self._summary_min_chars
+        ):
+            summary = self._summarizer.summarize_turn(
+                user=meta.get("user_text", ""),
+                assistant=meta.get("assistant_text", ""),
+            )
+            if summary:
+                text = summary
+                summarized = True
+        # 截断保护：Milvus VARCHAR 长度限制
+        truncated = False
+        if len(text) > self._max_content_chars:
+            text = text[: self._max_content_chars]
+            truncated = True
+
+        try:
+            vec = self._embedder.encode([text])[0]
+        except Exception as e:
+            logger.warning("[memory] 向量化失败，丢弃本条: %s", e)
+            return ""
+
+        row = {
+            "content": text,
+            "kind": kind,
+            "ts": int(time.time()),
+            "source_user": (meta.get("user") or "")[:64],
+            "embedding": vec.tolist(),
+        }
+        with self._lock:
+            try:
+                res = self._client.insert(
+                    collection_name=self._collection, data=[row],
+                )
+            except Exception as e:
+                logger.warning("[memory] insert 失败: %s", e)
+                return ""
+        ids = res.get("ids") if isinstance(res, dict) else None
+        if ids:
+            return str(ids[0])
+        return ""
+
+    def recall(self, query: str, top_k: int = 5, threshold: float = 0.6) -> list[dict]:
+        if self._client is None or not query:
+            return []
+        t0 = time.perf_counter()
+        try:
+            vec = self._embedder.encode([query])[0]
+        except Exception as e:
+            logger.warning("[memory] 召回向量化失败: %s", e)
+            return []
+        with self._lock:
+            try:
+                res = self._client.search(
+                    collection_name=self._collection,
+                    data=[vec.tolist()],
+                    limit=int(top_k),
+                    output_fields=["content", "kind", "ts", "source_user"],
+                )
+            except Exception as e:
+                logger.warning("[memory] search 失败: %s", e)
+                return []
+        hits: list[dict] = []
+        raw_count = len(res[0]) if res else 0
+        if not res:
+            logger.info(
+                "[memory] recall ok query=%r top_k=%d threshold=%.2f raw=0 kept=0 %.1fms",
+                query[:40], top_k, threshold, (time.perf_counter() - t0) * 1000,
+            )
+            return hits
+        top_score = None
+        for h in res[0]:
+            score = float(h.get("distance", 0.0))
+            if top_score is None:
+                top_score = score
+            if score < threshold:
+                continue
+            entity = h.get("entity") or {}
+            hits.append({
+                "id": str(h.get("id", "")),
+                "score": score,
+                "content": entity.get("content", ""),
+                "kind": entity.get("kind", ""),
+                "ts": int(entity.get("ts", 0)),
+                "source_user": entity.get("source_user", ""),
+            })
+        elapsed_ms = (time.perf_counter() - t0) * 1000
+        logger.info(
+            "[memory] recall ok query=%r top_k=%d threshold=%.2f raw=%d kept=%d top_score=%s %.1fms",
+            query[:40], top_k, threshold, raw_count, len(hits),
+            f"{top_score:.3f}" if top_score is not None else "-",
+            elapsed_ms,
+        )
+        return hits
+
+    def list_recent(self, limit: int = 20) -> list[dict]:
+        if self._client is None:
+            return []
+        t0 = time.perf_counter()
+        with self._lock:
+            try:
+                # Milvus Lite 不支持 ORDER BY，先 query 拿一批再内存排序
+                rows: list[dict] = self._client.query(
+                    collection_name=self._collection,
+                    filter="ts > 0",
+                    output_fields=["id", "content", "kind", "ts", "source_user"],
+                    limit=max(int(limit) * 4, 100),
+                )
+            except Exception as e:
+                logger.warning("[memory] list_recent 失败: %s", e)
+                return []
+        rows.sort(key=lambda r: int(r.get("ts", 0)), reverse=True)
+        out = [
+            {
+                "id": str(r.get("id", "")),
+                "content": r.get("content", ""),
+                "kind": r.get("kind", ""),
+                "ts": int(r.get("ts", 0)),
+                "source_user": r.get("source_user", ""),
+            }
+            for r in rows[:limit]
+        ]
+        logger.info(
+            "[memory] list_recent ok limit=%d scanned=%d returned=%d %.1fms",
+            limit, len(rows), len(out), (time.perf_counter() - t0) * 1000,
+        )
+        return out
+
+    def clear(self, kind: str | None = None) -> int:
+        if self._client is None:
+            return 0
+        t0 = time.perf_counter()
+        with self._lock:
+            try:
+                if kind:
+                    expr = f'kind == "{kind}"'
+                else:
+                    expr = "ts > 0"  # all
+                res = self._client.delete(
+                    collection_name=self._collection, filter=expr,
+                )
+            except Exception as e:
+                logger.warning("[memory] clear 失败: %s", e)
+                return 0
+        deleted = 0
+        if isinstance(res, dict):
+            deleted = int(res.get("delete_count", 0) or len(res.get("ids", []) or []))
+        logger.info(
+            "[memory] clear ok kind=%s deleted=%d %.1fms",
+            kind or "*", deleted, (time.perf_counter() - t0) * 1000,
+        )
+        return deleted
+
+    def status(self) -> dict[str, Any]:
+        return {
+            "db_path": self._db_path,
+            "collection": self._collection,
+            "embed_dim": self._embed_dim,
+            "summarize_enabled": self._summarize_enabled,
+            "ready": self._client is not None,
+        }

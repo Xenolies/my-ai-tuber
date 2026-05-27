@@ -1,0 +1,629 @@
+/* eslint-disable */
+// 管理后台前端逻辑
+//   - 直播：启动/停止/状态轮询 + 监控指标
+//   - 插件 / LLM / 人设：懒加载，切到对应 tab 才请求
+//   - 全部用 textContent 渲染用户内容，避免弹幕里的 HTML 被解释
+
+const $ = (id) => document.getElementById(id);
+
+// ====================================================================
+// 通用工具
+// ====================================================================
+
+function setStatus(el, msg, kind) {
+  el.textContent = msg || "";
+  el.className = "status " + (kind || "");
+}
+
+function setMetric(el, text, kind) {
+  el.textContent = text;
+  el.className = "metric-value " + (kind || "");
+}
+
+async function jsonFetch(url, init, timeoutMs = 30000) {
+  // 给 fetch 套 AbortController：默认 30s 超时。LLM 流式或 ASR 模型首次加载较慢，
+  // 30s 是经验值；如果某些调用确定要更长，调用方传 timeoutMs 覆盖。
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  let resp;
+  try {
+    resp = await fetch(url, { ...(init || {}), signal: ctrl.signal });
+  } catch (e) {
+    if (e && e.name === "AbortError") {
+      throw new Error(`请求超时（${timeoutMs / 1000}s）：${url}`);
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+  const text = await resp.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch (_) {}
+  if (!resp.ok) {
+    let detail = text || resp.statusText;
+    if (data && data.detail !== undefined) {
+      const d = data.detail;
+      if (Array.isArray(d)) {
+        // FastAPI 校验错误：每项 {loc, msg, type}
+        detail = d.map((it) => {
+          const loc = Array.isArray(it.loc) ? it.loc.join(".") : "";
+          return `${loc}: ${it.msg || it.type || JSON.stringify(it)}`;
+        }).join("; ");
+      } else if (typeof d === "string") {
+        detail = d;
+      } else {
+        detail = JSON.stringify(d);
+      }
+    }
+    throw new Error(`${resp.status} ${detail}`);
+  }
+  return data;
+}
+
+/** 给按钮加 loading 态，返回还原函数 */
+function lockBtn(btn) {
+  if (!btn) return () => {};
+  const original = btn.textContent;
+  btn.classList.add("loading");
+  btn.disabled = true;
+  return () => {
+    btn.classList.remove("loading");
+    btn.disabled = false;
+    btn.textContent = original;
+  };
+}
+
+/** 创建 li 节点，所有文本字段都走 textContent 防 XSS */
+function createEntryLi(parts) {
+  const li = document.createElement("li");
+  parts.forEach((p) => {
+    if (typeof p === "string") {
+      const span = document.createElement("span");
+      span.textContent = p;
+      li.appendChild(span);
+    } else if (p instanceof Node) {
+      li.appendChild(p);
+    }
+  });
+  return li;
+}
+
+function makeDot() {
+  const dot = document.createElement("span");
+  dot.className = "dot";
+  return dot;
+}
+
+function makeSpan(cls, text) {
+  const s = document.createElement("span");
+  s.className = cls;
+  s.textContent = text == null ? "" : String(text);
+  return s;
+}
+
+// 角色 chip：role ∈ {admin, guard, sc, user}；user 返回 null（不显示），
+// 其他返回带 src-tag role-XXX 类的 span 节点。
+const ROLE_LABELS = { admin: "管理员", guard: "舰长", sc: "SC" };
+function makeRoleChip(role) {
+  if (!role || role === "user") return null;
+  const label = ROLE_LABELS[role];
+  if (!label) return null;
+  return makeSpan(`src-tag role-${role}`, label);
+}
+
+// ====================================================================
+// Tab：懒加载 + 切换时通知
+// ====================================================================
+
+const tabLoaded = new Set();
+const TAB_LOADERS = {
+  live: () => loadLive(),
+  plugins: () => loadPlugins(),
+  llm: () => loadLLM(),
+  persona: () => loadPersona(),
+};
+
+function activateTab(name) {
+  document.querySelectorAll(".tab").forEach((b) => {
+    b.classList.toggle("active", b.dataset.tab === name);
+  });
+  document.querySelectorAll(".panel").forEach((p) => {
+    p.classList.toggle("active", p.id === `panel-${name}`);
+  });
+  // 首次激活才拉数据；之后切回来用已有数据
+  if (!tabLoaded.has(name)) {
+    tabLoaded.add(name);
+    const loader = TAB_LOADERS[name];
+    if (loader) loader();
+  }
+}
+
+document.querySelectorAll(".tab").forEach((btn) => {
+  btn.addEventListener("click", () => activateTab(btn.dataset.tab));
+});
+
+function currentTab() {
+  return document.querySelector(".tab.active")?.dataset.tab;
+}
+
+// ====================================================================
+// 直播：启停 + 轮询
+// ====================================================================
+
+let liveProtectUntil = 0; // 启停操作后短暂保护期，避免轮询覆盖反馈文案
+
+async function loadLive(silent) {
+  const status = $("status-live");
+  if (!silent) setStatus(status, "加载中…", "");
+  try {
+    const data = await jsonFetch("/live/status");
+    renderLive(data);
+    if (Date.now() >= liveProtectUntil) {
+      setStatus(
+        status,
+        data.running ? `运行中（${data.source}）` : "已停止",
+        data.running ? "ok" : ""
+      );
+    }
+  } catch (e) {
+    if (Date.now() >= liveProtectUntil) {
+      setStatus(status, `加载失败：${e.message}`, "err");
+    }
+  }
+}
+
+function renderLive(data) {
+  // 监控指标
+  setMetric(
+    $("metric-running"),
+    data.running ? "运行中" : "已停止",
+    data.running ? "ok" : ""
+  );
+  setMetric($("metric-source"), data.source || "——");
+
+  const last = data.last_reply;
+  const emotions = (last && last.emotions) || [];
+  if (emotions.length) {
+    const tags = emotions.map((e) => e.tag).filter(Boolean);
+    setMetric($("metric-emotion"), tags[tags.length - 1] || "——");
+  } else {
+    setMetric($("metric-emotion"), "——");
+  }
+
+  const caps = [];
+  if (data.asr_available) caps.push("ASR");
+  if (data.danmaku_available) caps.push("弹幕");
+  setMetric(
+    $("metric-capability"),
+    caps.length ? caps.join(" / ") : "无",
+    caps.length ? "" : "warn"
+  );
+
+  // 最近输入
+  const inputsEl = $("live-inputs");
+  inputsEl.replaceChildren();
+  const inputs = data.recent_inputs || [];
+  if (!inputs.length) {
+    const li = document.createElement("li");
+    li.className = "hint";
+    li.textContent = "尚无";
+    inputsEl.appendChild(li);
+  } else {
+    // 倒序：最新在上
+    inputs.slice().reverse().forEach((it) => {
+      const isDanmaku = it.source === "danmaku";
+      const parts = [
+        makeSpan(`src-tag ${isDanmaku ? "danmaku" : "asr"}`, isDanmaku ? "弹幕" : "语音"),
+      ];
+      // 非 user 角色加一个 chip 标记身份（admin / 舰长 / SC）
+      const roleChip = makeRoleChip(it.role);
+      if (roleChip) parts.push(roleChip);
+      parts.push(makeSpan("user", it.user || ""));
+      parts.push(makeSpan("text", it.text || ""));
+      const li = createEntryLi(parts);
+      inputsEl.appendChild(li);
+    });
+  }
+
+  // 上一条回复
+  const replyEl = $("live-last-reply");
+  replyEl.replaceChildren();
+  if (!last) {
+    const p = document.createElement("p");
+    p.className = "hint";
+    p.textContent = "尚无";
+    replyEl.appendChild(p);
+  } else {
+    const input = (last.input && last.input.text) || "";
+    const reply = last.clean_text || "";
+
+    const inputLine = document.createElement("div");
+    inputLine.className = "input-line";
+    inputLine.appendChild(makeSpan("label", "输入"));
+    inputLine.appendChild(document.createTextNode(input));
+    replyEl.appendChild(inputLine);
+
+    const replyLine = document.createElement("div");
+    replyLine.className = "reply-line";
+    replyLine.appendChild(makeSpan("label", "回复"));
+    replyLine.appendChild(document.createTextNode(reply));
+    replyEl.appendChild(replyLine);
+  }
+}
+
+async function startLive() {
+  const status = $("status-live");
+  const btn = $("btn-start-live");
+  const source = $("live-source").value || null;
+  const unlock = lockBtn(btn);
+  setStatus(status, "启动中…", "");
+  // 启动期至少 2s 内不让轮询覆盖反馈
+  liveProtectUntil = Date.now() + 2000;
+  try {
+    const data = await jsonFetch("/live/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source }),
+    });
+    renderLive(data);
+    setStatus(status, `运行中（${data.source}）`, "ok");
+  } catch (e) {
+    setStatus(status, `启动失败：${e.message}`, "err");
+  } finally {
+    unlock();
+    liveProtectUntil = Date.now() + 1500;
+  }
+}
+
+async function stopLive() {
+  const status = $("status-live");
+  const btn = $("btn-stop-live");
+  const unlock = lockBtn(btn);
+  setStatus(status, "停止中…", "");
+  liveProtectUntil = Date.now() + 2000;
+  try {
+    const data = await jsonFetch("/live/stop", { method: "POST" });
+    renderLive(data);
+    setStatus(status, "已停止", "");
+  } catch (e) {
+    setStatus(status, `停止失败：${e.message}`, "err");
+  } finally {
+    unlock();
+    liveProtectUntil = Date.now() + 1500;
+  }
+}
+
+$("btn-reload-live").addEventListener("click", () => reloadLiveTab());
+$("btn-start-live").addEventListener("click", startLive);
+$("btn-stop-live").addEventListener("click", stopLive);
+
+// 轮询：仅当 1) 在直播 tab 2) 页面可见 时拉
+setInterval(() => {
+  if (document.hidden) return;
+  if (currentTab() !== "live") return;
+  loadLive(true);
+}, 3000);
+
+document.addEventListener("visibilitychange", () => {
+  // 页面切回前台时立刻刷新一次，避免显示陈旧数据
+  if (!document.hidden && currentTab() === "live") {
+    loadLive(true);
+  }
+});
+
+// ====================================================================
+// 插件列表
+// ====================================================================
+
+async function loadPlugins() {
+  const list = $("plugin-list");
+  list.replaceChildren();
+  const loading = document.createElement("li");
+  loading.className = "hint";
+  loading.textContent = "加载中…";
+  list.appendChild(loading);
+  try {
+    const data = await jsonFetch("/plugins");
+    const names = (data && data.plugins) || [];
+    list.replaceChildren();
+    if (!names.length) {
+      const li = document.createElement("li");
+      li.className = "hint";
+      li.textContent = "没有已注册的插件";
+      list.appendChild(li);
+      return;
+    }
+    names.forEach((n) => {
+      const li = createEntryLi([makeDot(), makeSpan("", n)]);
+      list.appendChild(li);
+    });
+  } catch (e) {
+    list.replaceChildren();
+    const li = document.createElement("li");
+    li.className = "hint";
+    li.textContent = `加载失败：${e.message}`;
+    list.appendChild(li);
+  }
+}
+
+$("btn-reload-plugins").addEventListener("click", loadPlugins);
+
+// ====================================================================
+// LLM 配置
+// ====================================================================
+
+async function loadLLM() {
+  const status = $("status-llm");
+  setStatus(status, "加载中…", "");
+  try {
+    const data = await jsonFetch("/config/llm");
+    const form = $("form-llm");
+    ["api_base", "api_key", "model"].forEach((k) => {
+      if (form[k]) form[k].value = data[k] ?? "";
+    });
+    setStatus(status, "已加载", "ok");
+  } catch (e) {
+    setStatus(status, `加载失败：${e.message}`, "err");
+  }
+}
+
+async function saveLLM() {
+  const status = $("status-llm");
+  const form = $("form-llm");
+  const btn = $("btn-save-llm");
+  const payload = {
+    api_base: form.api_base.value.trim(),
+    api_key: form.api_key.value,
+    model: form.model.value.trim(),
+  };
+  const unlock = lockBtn(btn);
+  setStatus(status, "保存中…", "");
+  try {
+    await jsonFetch("/config/llm", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    setStatus(status, "已保存（重启服务后生效）", "ok");
+  } catch (e) {
+    setStatus(status, `保存失败：${e.message}`, "err");
+  } finally {
+    unlock();
+  }
+}
+
+$("btn-reload-llm").addEventListener("click", loadLLM);
+$("btn-save-llm").addEventListener("click", saveLLM);
+
+// ====================================================================
+// 人设配置
+// ====================================================================
+
+async function loadPersona() {
+  const status = $("status-persona");
+  const editor = $("persona-editor");
+  setStatus(status, "加载中…", "");
+  try {
+    const data = await jsonFetch("/config/persona");
+    editor.value = JSON.stringify(data, null, 2);
+    setStatus(status, "已加载", "ok");
+  } catch (e) {
+    setStatus(status, `加载失败：${e.message}`, "err");
+  }
+}
+
+function formatPersona() {
+  const status = $("status-persona");
+  const editor = $("persona-editor");
+  try {
+    const obj = JSON.parse(editor.value);
+    editor.value = JSON.stringify(obj, null, 2);
+    setStatus(status, "已格式化", "ok");
+  } catch (e) {
+    setStatus(status, `JSON 格式错误：${e.message}`, "err");
+  }
+}
+
+async function savePersona() {
+  const status = $("status-persona");
+  const editor = $("persona-editor");
+  const btn = $("btn-save-persona");
+  let payload;
+  try {
+    payload = JSON.parse(editor.value);
+  } catch (e) {
+    setStatus(status, `JSON 格式错误：${e.message}`, "err");
+    return;
+  }
+  const unlock = lockBtn(btn);
+  setStatus(status, "保存中…", "");
+  try {
+    await jsonFetch("/config/persona", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    setStatus(status, "已保存（重启服务后生效）", "ok");
+  } catch (e) {
+    setStatus(status, `保存失败：${e.message}`, "err");
+  } finally {
+    unlock();
+  }
+}
+
+$("btn-reload-persona").addEventListener("click", loadPersona);
+$("btn-format-persona").addEventListener("click", formatPersona);
+$("btn-save-persona").addEventListener("click", savePersona);
+
+// ====================================================================
+// 直播配置面板（弹幕 / 音频 / ASR）
+// ====================================================================
+
+function fillForm(form, data) {
+  Object.entries(data || {}).forEach(([k, v]) => {
+    const el = form.elements[k];
+    if (!el) return;
+    el.value = v == null ? "" : String(v);
+  });
+}
+
+function readForm(form, fields) {
+  const out = {};
+  fields.forEach(({ name, type }) => {
+    const el = form.elements[name];
+    if (!el) return;
+    const raw = el.value;
+    if (type === "number") {
+      if (raw === "") return; // 缺省由后端默认
+      const n = Number(raw);
+      if (!Number.isNaN(n)) out[name] = n;
+    } else if (type === "nullable-string") {
+      out[name] = raw === "" ? null : raw;
+    } else {
+      if (raw === "") return;
+      out[name] = raw;
+    }
+  });
+  return out;
+}
+
+async function reloadConfig(name) {
+  const status = $(`status-${name === "live" ? "live-cfg" : name}`);
+  setStatus(status, "加载中…", "");
+  try {
+    if (name === "danmaku") {
+      const data = await jsonFetch("/config/danmaku");
+      // admin_uids 后端是 number[]，前端展示成逗号分隔字符串
+      const uids = Array.isArray(data.admin_uids) ? data.admin_uids.join(", ") : "";
+      fillForm($("form-danmaku"), { ...data, admin_uids: uids });
+    } else if (name === "live") {
+      const data = await jsonFetch("/config/live");
+      fillForm($("form-live-cfg"), data);
+    } else if (name === "monologue") {
+      const data = await jsonFetch("/config/monologue");
+      const form = $("form-monologue");
+      fillForm(form, {
+        enabled: data.enabled ? "true" : "false",
+        idle_seconds: data.idle_seconds,
+        jitter_seconds: data.jitter_seconds,
+        history_size: data.history_size,
+      });
+    } else if (name === "asr") {
+      const data = await jsonFetch("/config/asr");
+      const form = $("form-asr");
+      form.elements.impl.value = data.impl || "mock";
+      if (data.params) fillForm(form, data.params);
+      toggleWhisperParams();
+    }
+    setStatus(status, "已加载", "ok");
+  } catch (e) {
+    setStatus(status, `加载失败：${e.message}`, "err");
+  }
+}
+
+async function saveConfig(name, btn) {
+  const statusId = name === "live" ? "live-cfg" : name;
+  const status = $(`status-${statusId}`);
+  const unlock = lockBtn(btn);
+  setStatus(status, "保存中…", "");
+  try {
+    let url, payload;
+    if (name === "danmaku") {
+      const form = $("form-danmaku");
+      payload = readForm(form, [
+        { name: "room_id", type: "number" },
+        { name: "sessdata", type: "string" },
+      ]);
+      payload.room_id = payload.room_id || 0;
+      payload.sessdata = payload.sessdata || "";
+      // admin_uids：逗号/空格分隔的字符串 → int[]，过滤掉非数字
+      const rawUids = form.elements.admin_uids ? form.elements.admin_uids.value : "";
+      payload.admin_uids = rawUids
+        .split(/[,，\s]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map((s) => Number(s))
+        .filter((n) => Number.isFinite(n) && n > 0);
+      url = "/config/danmaku";
+    } else if (name === "live") {
+      const form = $("form-live-cfg");
+      payload = readForm(form, [
+        { name: "audio_output_device", type: "nullable-string" },
+      ]);
+      url = "/config/live";
+    } else if (name === "monologue") {
+      const form = $("form-monologue");
+      const enabledRaw = form.elements.enabled.value;
+      payload = readForm(form, [
+        { name: "idle_seconds", type: "number" },
+        { name: "jitter_seconds", type: "number" },
+        { name: "history_size", type: "number" },
+      ]);
+      payload.enabled = enabledRaw === "true";
+      url = "/config/monologue";
+    } else {
+      const form = $("form-asr");
+      const impl = form.elements.impl.value || "mock";
+      let params = null;
+      if (impl === "whisper") {
+        params = readForm(form, [
+          { name: "model_size", type: "string" },
+          { name: "device", type: "string" },
+          { name: "compute_type", type: "string" },
+          { name: "language", type: "string" },
+          { name: "input_device", type: "nullable-string" },
+          { name: "vad_aggressiveness", type: "number" },
+          { name: "silence_ms", type: "number" },
+          { name: "min_speech_ms", type: "number" },
+        ]);
+      }
+      payload = { impl, params };
+      url = "/config/asr";
+    }
+    await jsonFetch(url, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    setStatus(status, "已保存（重启服务后生效）", "ok");
+  } catch (e) {
+    setStatus(status, `保存失败：${e.message}`, "err");
+  } finally {
+    unlock();
+  }
+}
+
+function toggleWhisperParams() {
+  const impl = $("form-asr").elements.impl.value;
+  $("asr-whisper-params").hidden = impl !== "whisper";
+}
+
+// 配置卡片按钮通用绑定：data-cfg=danmaku|live|asr, data-act=reload|save
+document.querySelectorAll("[data-cfg]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const name = btn.dataset.cfg;
+    const act = btn.dataset.act;
+    if (act === "reload") reloadConfig(name);
+    else if (act === "save") saveConfig(name, btn);
+  });
+});
+
+$("form-asr").elements.impl.addEventListener("change", toggleWhisperParams);
+
+// 直播 tab 加载：状态 + 四个配置卡片一起拉。
+// 顶部"刷新"按钮和 tab 首次激活都走这里，避免出现"刷新只拉部分数据"的不一致行为。
+async function reloadLiveTab() {
+  await loadLive(false);
+  reloadConfig("danmaku");
+  reloadConfig("live");
+  reloadConfig("monologue");
+  reloadConfig("asr");
+}
+TAB_LOADERS.live = reloadLiveTab;
+
+// ====================================================================
+// 启动：仅加载默认 tab（live）
+// ====================================================================
+
+activateTab(currentTab() || "live");
+

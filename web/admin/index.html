@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>铃可 · 管理后台</title>
+  <link rel="stylesheet" href="/admin-static/admin.css" />
+</head>
+<body>
+  <header id="topbar">
+    <h1>管理后台</h1>
+    <span id="topbar-hint" class="topbar-hint"></span>
+  </header>
+
+  <nav id="tabs">
+    <button class="tab active" data-tab="live">直播</button>
+    <button class="tab" data-tab="plugins">插件</button>
+    <button class="tab" data-tab="llm">LLM 配置</button>
+    <button class="tab" data-tab="persona">人设配置</button>
+  </nav>
+
+  <main>
+    <!-- ========== 直播 ========== -->
+    <section id="panel-live" class="panel active">
+      <div class="panel-head">
+        <h2>直播控制</h2>
+        <div class="actions">
+          <button class="btn ghost" id="btn-reload-live">刷新</button>
+          <button class="btn primary" id="btn-start-live">启动</button>
+          <button class="btn" id="btn-stop-live">停止</button>
+        </div>
+      </div>
+
+      <div class="form">
+        <label>输入源
+          <select id="live-source">
+            <option value="">自动（ASR 可用则优先，否则弹幕）</option>
+            <option value="asr">ASR（语音输入）</option>
+            <option value="danmaku">弹幕</option>
+          </select>
+        </label>
+      </div>
+      <p class="status" id="status-live"></p>
+
+      <div class="metrics">
+        <div class="metric">
+          <span class="metric-label">运行状态</span>
+          <span class="metric-value" id="metric-running">——</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">输入源</span>
+          <span class="metric-value" id="metric-source">——</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">当前情绪</span>
+          <span class="metric-value" id="metric-emotion">——</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">能力</span>
+          <span class="metric-value" id="metric-capability">——</span>
+        </div>
+      </div>
+
+      <h3 class="section-title">最近输入</h3>
+      <ul id="live-inputs" class="entry-list"><li class="hint">尚无</li></ul>
+
+      <h3 class="section-title">上一条回复</h3>
+      <div class="reply-box" id="live-last-reply">
+        <p class="hint">尚无</p>
+      </div>
+
+      <h3 class="section-title">配置（保存后重启服务生效）</h3>
+
+      <div class="config-grid">
+        <div class="config-card">
+          <div class="config-card-head">
+            <h4>B 站弹幕</h4>
+            <div class="actions">
+              <button class="btn ghost" data-cfg="danmaku" data-act="reload">刷新</button>
+              <button class="btn primary" data-cfg="danmaku" data-act="save">保存</button>
+            </div>
+          </div>
+          <form id="form-danmaku" class="form" autocomplete="off">
+            <label>房间号（长号）
+              <input name="room_id" type="number" min="0" placeholder="如 23058" />
+            </label>
+            <label>SESSDATA（可选）
+              <input name="sessdata" type="password" placeholder="留空走游客模式；填了能自动识别自己为 admin" />
+            </label>
+            <label>Admin UID 列表
+              <input name="admin_uids" type="text" placeholder="逗号或空格分隔，如 12345, 67890" />
+            </label>
+          </form>
+          <p class="status" id="status-danmaku"></p>
+        </div>
+
+        <div class="config-card">
+          <div class="config-card-head">
+            <h4>音频输出</h4>
+            <div class="actions">
+              <button class="btn ghost" data-cfg="live" data-act="reload">刷新</button>
+              <button class="btn primary" data-cfg="live" data-act="save">保存</button>
+            </div>
+          </div>
+          <form id="form-live-cfg" class="form" autocomplete="off">
+            <label>TTS 输出设备（VB-CABLE 填 "CABLE Input"）
+              <input name="audio_output_device" type="text" placeholder="留空=系统默认扬声器" />
+            </label>
+          </form>
+          <p class="status" id="status-live-cfg"></p>
+        </div>
+
+        <div class="config-card">
+          <div class="config-card-head">
+            <h4>自言自语</h4>
+            <div class="actions">
+              <button class="btn ghost" data-cfg="monologue" data-act="reload">刷新</button>
+              <button class="btn primary" data-cfg="monologue" data-act="save">保存</button>
+            </div>
+          </div>
+          <form id="form-monologue" class="form" autocomplete="off">
+            <label>启用
+              <select name="enabled">
+                <option value="true">开</option>
+                <option value="false">关</option>
+              </select>
+            </label>
+            <label>空闲触发阈值（秒）
+              <input name="idle_seconds" type="number" min="5" step="1" placeholder="如 30" />
+            </label>
+            <label>抖动范围（秒）
+              <input name="jitter_seconds" type="number" min="0" step="1" placeholder="如 10" />
+            </label>
+            <label>历史轮次
+              <input name="history_size" type="number" min="0" step="1" placeholder="如 3" />
+            </label>
+          </form>
+          <p class="status" id="status-monologue"></p>
+        </div>
+
+        <div class="config-card config-card-wide">
+          <div class="config-card-head">
+            <h4>ASR 引擎</h4>
+            <div class="actions">
+              <button class="btn ghost" data-cfg="asr" data-act="reload">刷新</button>
+              <button class="btn primary" data-cfg="asr" data-act="save">保存</button>
+            </div>
+          </div>
+          <form id="form-asr" class="form" autocomplete="off">
+            <label>实现
+              <select name="impl">
+                <option value="mock">Mock（占位，无 ASR 能力）</option>
+                <option value="whisper">faster-whisper（本地）</option>
+              </select>
+            </label>
+            <div id="asr-whisper-params" class="form-inline" hidden>
+              <label>模型大小
+                <select name="model_size">
+                  <option value="tiny">tiny</option>
+                  <option value="base">base</option>
+                  <option value="small">small</option>
+                  <option value="medium">medium</option>
+                  <option value="large-v3">large-v3</option>
+                </select>
+              </label>
+              <label>设备
+                <select name="device">
+                  <option value="cuda">cuda</option>
+                  <option value="cpu">cpu</option>
+                </select>
+              </label>
+              <label>compute_type
+                <input name="compute_type" type="text" placeholder="float16 / int8" />
+              </label>
+              <label>语言
+                <input name="language" type="text" placeholder="zh / en / ja..." />
+              </label>
+              <label>麦克风（input_device）
+                <input name="input_device" type="text" placeholder="留空=系统默认" />
+              </label>
+              <label>VAD 严格度（0~3）
+                <input name="vad_aggressiveness" type="number" min="0" max="3" />
+              </label>
+              <label>静音判句阈值（ms）
+                <input name="silence_ms" type="number" min="100" />
+              </label>
+              <label>最短一句（ms）
+                <input name="min_speech_ms" type="number" min="100" />
+              </label>
+            </div>
+          </form>
+          <p class="status" id="status-asr"></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== 插件列表 ========== -->
+    <section id="panel-plugins" class="panel">
+      <div class="panel-head">
+        <h2>已注册插件</h2>
+        <button class="btn ghost" id="btn-reload-plugins">刷新</button>
+      </div>
+      <ul id="plugin-list" class="entry-list"><li class="hint">加载中…</li></ul>
+    </section>
+
+    <!-- ========== LLM 配置 ========== -->
+    <section id="panel-llm" class="panel">
+      <div class="panel-head">
+        <h2>LLM 配置</h2>
+        <div class="actions">
+          <button class="btn ghost" id="btn-reload-llm">重新加载</button>
+          <button class="btn primary" id="btn-save-llm">保存</button>
+        </div>
+      </div>
+      <form id="form-llm" class="form" autocomplete="off">
+        <label>API Base
+          <input name="api_base" type="text" placeholder="https://api.deepseek.com" />
+        </label>
+        <label>API Key
+          <input name="api_key" type="password" placeholder="sk-..." />
+        </label>
+        <label>Model
+          <input name="model" type="text" placeholder="deepseek-v4-pro" />
+        </label>
+      </form>
+      <p class="status" id="status-llm"></p>
+    </section>
+
+    <!-- ========== 人设配置 ========== -->
+    <section id="panel-persona" class="panel">
+      <div class="panel-head">
+        <h2>人设配置</h2>
+        <div class="actions">
+          <button class="btn ghost" id="btn-reload-persona">重新加载</button>
+          <button class="btn ghost" id="btn-format-persona">格式化 JSON</button>
+          <button class="btn primary" id="btn-save-persona">保存</button>
+        </div>
+      </div>
+      <p class="hint">直接编辑 JSON。结构包含 identity / language_style / output_format / behavior_patterns / knowledge_domains。</p>
+      <textarea id="persona-editor" spellcheck="false" placeholder="{...}"></textarea>
+      <p class="status" id="status-persona"></p>
+    </section>
+  </main>
+
+  <script src="/admin-static/admin.js"></script>
+</body>
+</html>

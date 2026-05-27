@@ -15,6 +15,25 @@
       <excludeFolder url="file://$MODULE_DIR$/.claude" />
       <excludeFolder url="file://$MODULE_DIR$/Live2d" />
       <excludeFolder url="file://$MODULE_DIR$/output" />
+      <excludeFolder url="file://$MODULE_DIR$/logs" />
+      <excludeFolder url="file://$MODULE_DIR$/models/asr_fast_whisper/._____temp" />
+      <excludeFolder url="file://$MODULE_DIR$/models/asr_fast_whisper/.lock" />
+      <excludeFolder url="file://$MODULE_DIR$/models/asr_fast_whisper/XXXXRT" />
+      <excludeFolder url="file://$MODULE_DIR$/models/asr_fast_whisper/faster-distil-whisper-large-v2" />
+      <excludeFolder url="file://$MODULE_DIR$/models/asr_fast_whisper/faster-distil-whisper-large-v3" />
+      <excludeFolder url="file://$MODULE_DIR$/models/asr_fast_whisper/faster-distil-whisper-large-v3.5" />
+      <excludeFolder url="file://$MODULE_DIR$/models/asr_fast_whisper/faster-distil-whisper-medium.en" />
+      <excludeFolder url="file://$MODULE_DIR$/models/asr_fast_whisper/faster-distil-whisper-small.en" />
+      <excludeFolder url="file://$MODULE_DIR$/models/asr_fast_whisper/faster-whisper-base" />
+      <excludeFolder url="file://$MODULE_DIR$/models/asr_fast_whisper/faster-whisper-base.en" />
+      <excludeFolder url="file://$MODULE_DIR$/models/asr_fast_whisper/faster-whisper-large-v2" />
+      <excludeFolder url="file://$MODULE_DIR$/models/asr_fast_whisper/faster-whisper-large-v3" />
+      <excludeFolder url="file://$MODULE_DIR$/models/asr_fast_whisper/faster-whisper-large-v3-turbo" />
+      <excludeFolder url="file://$MODULE_DIR$/models/asr_fast_whisper/faster-whisper-medium" />
+      <excludeFolder url="file://$MODULE_DIR$/models/asr_fast_whisper/faster-whisper-medium.en" />
+      <excludeFolder url="file://$MODULE_DIR$/models/asr_fast_whisper/faster-whisper-small" />
+      <excludeFolder url="file://$MODULE_DIR$/models/asr_fast_whisper/faster-whisper-small.en" />
+      <excludeFolder url="file://$MODULE_DIR$/models/asr_fast_whisper/faster-whisper-tiny" />
     </content>
     <orderEntry type="inheritedJdk" />
     <orderEntry type="sourceFolder" forTests="false" />

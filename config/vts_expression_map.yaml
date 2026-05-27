@@ -1,0 +1,30 @@
+# VTube Studio 表情映射配置
+#
+# 两段并列、hotkey 优先：
+#   hotkeys.{tag}  → VTS 快捷键（推荐；任何动作类型都能触发）
+#   mappings.{tag} → .exp3.json 文件名（fallback；只能触发表情）
+#
+# 任一项为 null 表示跳过该标签（不发命令到 VTS）。
+#
+# 拿 hotkeyID 的方法：
+#   1) 在 VTS 客户端给目标动作绑好快捷键
+#   2) 启动后端，调 /vts/hotkeys（管理后台路由）拿到 [{hotkeyID, name, type}, ...]
+#   3) 把对应的 hotkeyID 复制到 hotkeys.{tag}
+
+hotkeys: {}
+  # 示例（取消注释并填上自己 VTS 里的 hotkeyID 即可）：
+  # 开心: "0123456789abcdef0123456789abcdef"
+  # 害羞: "fedcba9876543210fedcba9876543210"
+
+mappings:
+  开心: "21.exp3.json"      # 爱心眼
+  害羞: "23.exp3.json"      # 脸红
+  撒娇: "23.exp3.json"      # 脸红
+  疑惑: "18.exp3.json"      # 问号
+  惊讶: "20.exp3.json"      # 星星眼
+  关心: "20.exp3.json"      # 星星眼
+  安慰: "23.exp3.json"      # 脸红
+  平静: null                # 清除表情
+
+# 表情持续时间（秒），超时自动解除
+expression_duration: 5.0
