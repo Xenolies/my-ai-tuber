@@ -1,16 +1,61 @@
+"""ASR 插件基类。消息：``asr.transcribe`` → ``asr.text``。
+
+支持两种使用形态（同一个插件可以同时支持）：
+  - 被动：``transcribe(audio_bytes) -> str``，喂一段音频拿一段文本
+    （/pipeline 上传音频用例）
+  - 主动：``set_callback`` + ``start/stop``，长跑监听麦克风、识别完一句推一条文本
+    （直播 LiveSession 用例）
+"""
 from __future__ import annotations
 
 from abc import abstractmethod
+from typing import Callable
 
 from ...core import BasePlugin, Message
 
+ASRCallback = Callable[[str], None]
+
 
 class BaseASR(BasePlugin):
+    """ASR 抽象基类。
+
+    主动接口默认未实现：``start`` 抛 ``NotImplementedError``，
+    ``stop`` 是 no-op。具体实现（如 WhisperASR）若不支持麦克风长跑可仅实现 transcribe。
+    LiveSession 通过检测子类是否覆写了 ``start`` 来决定能否走 ASR 输入源。
+    """
+
     kind = "asr"
+
+    def __init__(self, name: str | None = None) -> None:
+        super().__init__(name)
+        self._callback: ASRCallback | None = None
 
     @abstractmethod
     def transcribe(self, audio: bytes, **kwargs) -> str:
+        """被动转写：给一段音频字节，返回一段文本。"""
         ...
+
+    def set_callback(self, callback: ASRCallback | None) -> None:
+        """注入文本回调；传 None 解除。由 LiveSession 在 start 时调用。"""
+        self._callback = callback
+
+    def start(self) -> None:
+        """开始监听麦克风、持续识别。默认不支持，子类需覆写。"""
+        raise NotImplementedError(f"{self.name} 不支持主动监听麦克风")
+
+    def stop(self) -> None:
+        """停止监听。默认 no-op；子类按需覆写。"""
+        return
+
+    def _emit(self, text: str) -> None:
+        """识别出一句话时由子类调用，把文本推给回调；无回调或空文本时静默丢弃。"""
+        cb = self._callback
+        if cb is None or not text:
+            return
+        try:
+            cb(text)
+        except Exception:
+            pass
 
     def handle(self, msg: Message) -> Message:
         if msg.type != "asr.transcribe":

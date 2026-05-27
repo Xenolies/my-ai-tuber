@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <title>铃可 · Live2D 对话</title>
-  <link rel="stylesheet" href="/static/style.css" />
+  <link rel="stylesheet" href="/static/style.css?v=4" />
 </head>
 <body>
   <div id="stage-wrap">
@@ -16,12 +16,25 @@
 
     <div id="motion-panel">
       <span class="label">表情测试</span>
-      <button class="motion-btn" data-motion="blush">blush</button>
-      <button class="motion-btn" data-motion="browLink">browLink</button>
-      <button class="motion-btn" data-motion="cool">cool</button>
-      <button class="motion-btn" data-motion="worried">worried</button>
+      <button class="motion-btn" data-motion="23">脸红</button>
+      <button class="motion-btn" data-motion="21">爱心眼</button>
+      <button class="motion-btn" data-motion="18">问号</button>
+      <button class="motion-btn" data-motion="20">星星眼</button>
       <button class="motion-btn" data-motion="stop">清除</button>
+      <button class="motion-btn" id="history-toggle">📜 历史</button>
+      <a class="motion-btn" id="admin-link" href="/admin">⚙ 管理</a>
     </div>
+
+    <aside id="history-panel" hidden>
+      <div class="history-head">
+        <span>对话历史</span>
+        <div>
+          <button id="history-clear" class="ghost-btn">清空</button>
+          <button id="history-close" class="ghost-btn">×</button>
+        </div>
+      </div>
+      <div id="history-list"></div>
+    </aside>
 
     <div id="input-bar">
       <input id="msg" type="text" placeholder="对铃可说点什么…（Enter 发送）" autocomplete="off" />
@@ -38,6 +51,6 @@
   <!-- pixi-live2d-display（含 Cubism 4 适配） -->
   <script src="https://cdn.jsdelivr.net/npm/pixi-live2d-display@0.4.0/dist/cubism4.min.js"></script>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=4"></script>
 </body>
 </html>

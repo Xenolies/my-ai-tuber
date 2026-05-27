@@ -1,3 +1,7 @@
+"""Filter 插件基类。消息：``filter.process`` → ``filter.result``。
+
+filter 用于对 LLM 文本做后处理，目前主用例是从文本中提取 ``[情绪]`` 标签。
+"""
 from __future__ import annotations
 
 from abc import abstractmethod
@@ -9,8 +13,8 @@ from ...core import BasePlugin, Message
 class BaseFilter(BasePlugin):
     """文本/数据后处理插件基类。
 
-    约定：process(text) 返回任意 dict（由具体实现自描述结构）。
-    消息：filter.process → filter.result
+    约定：``process(text)`` 返回任意 dict（由具体实现自描述结构，
+    如 EmotionFilter 返回 ``{"clean_text", "marks"}``）。
     """
 
     kind = "filter"

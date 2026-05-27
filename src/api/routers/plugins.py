@@ -1,3 +1,4 @@
+"""/plugins 路由：列出已注册插件，调试用。"""
 from __future__ import annotations
 
 from fastapi import APIRouter

@@ -1,9 +1,81 @@
-# 模型配置
+Plugin:
+  llm:
+    class: src.plugins.llm.deepseek_llm.DeepSeekLLM
+    params:
+      api_base: "https://api.deepseek.com"
+      api_key: ""
+      model: "deepseek-v4-flash"
+  asr:
+    class: src.plugins.asr.mock_asr.MockASR
+    # 切到本地 Whisper（faster-whisper）：把上面 class 改成下面这行，并启用 params
+    # class: src.plugins.asr.whisper_asr.WhisperASR
+    # params:
+    #   model_size: "base"          # tiny / base / small / medium / large-v3
+    #   device: "cuda"              # cuda / cpu
+    #   compute_type: "float16"     # cuda 推荐 float16；cpu 用 int8
+    #   language: "zh"
+    #   input_device: null          # null=系统默认麦克风；可填设备名子串或索引
+    #   vad_aggressiveness: 2       # 0~3，越大越严
+    #   silence_ms: 600             # 静音多少毫秒判定一句结束
+    #   min_speech_ms: 300          # 一句最少要有这么多语音才转写
+    #   model_path: null            # 指定本地模型目录（含 model.bin），优先于 ModelScope 下载；可写绝对路径或相对仓库根
+    #   cache_dir: null             # ModelScope 下载缓存目录，默认 models/asr_fast_whisper
+  tts:
+    class: src.plugins.tts.edge_tts_plugin.EdgeTTS
+    params:
+      voice: "zh-CN-XiaoxiaoNeural"
+      rate: "+0%"
+      volume: "+0%"
+  filter:
+    class: src.plugins.filter.emotion_filter.EmotionFilter
+  monologue:
+    class: src.plugins.monologue.default_monologue.DefaultMonologue
+  vts:
+    class: src.plugins.vts.vts_plugin.VTSPlugin
+    params:
+      host: "127.0.0.1"
+      port: 8001
+      plugin_name: "llm-test311"
+      plugin_developer: "Xenolies"
+      poll_interval: 0.05
+  danmaku:
+    class: src.plugins.danmaku.bilibili.BilibiliDanmaku
+    params:
+      room_id: 0          # 必填，长号
+      sessdata: ""        # 可选，留空走游客模式
+  # 长期记忆插件（默认走 noop，安装好 pymilvus + sentence-transformers 后切到 milvus）
+  memory:
+    #class: src.plugins.memory.base.NoopMemory
+     切到 Milvus Lite 本地存储：取消下面注释，并把 NoopMemory 那行注释掉
+     class: src.plugins.memory.milvus_memory.MilvusMemory
+     params:
+       db_path: "./data/memory.db"
+       collection: "long_term"
+       embed_model_path: "BAAI/bge-small-zh-v1.5"   # 或本地目录绝对路径
+       embed_dim: 512
+       embed_device: "cpu"          # cpu / cuda
+       summarize_enabled: true      # 每轮 turn 自动总结后再写
+       summarizer_model_path: "Qwen/Qwen2.5-0.5B-Instruct"
+       summarizer_device: "cpu"
+       summarizer_max_new_tokens: 80
+       summary_min_chars: 80        # 短对话直接原文存，不过 summarizer
 
-LLM_config:
-  api: "https://api.deepseek.com"
-  key: "sk-25b125bc2a9a46c080907ca1cb164366"
-  model: "deepseek-v4-pro"
+Monologue:
+  enabled: true
+  idle_seconds: 30
+  jitter_seconds: 10
+  history_size: 3
 
+Memory:
+  enabled: false              # 总开关；切到 MilvusMemory 后改 true 才生效
+  history_turns: 6            # 短期窗口（一轮 = user+assistant 两条）
+  recall_top_k: 5             # 每次召回 top K
+  recall_threshold: 0.6       # 相似度阈值（cosine [0,1]）
+  recall_max_chars: 600       # 拼入 system 的最大字符
+  recall_refresh_on_turn: true
+  auto_pick_enabled: false    # 写入策略 3（LLM 后处理判断）：成本高，默认关
 
-
+LiveSession:
+  # TTS 音频输出设备名（子串匹配）。装好 VB-CABLE 后填 "CABLE Input"
+  # null=系统默认扬声器（仅本地试听用，直播需切到虚拟声卡）
+  audio_output_device: null

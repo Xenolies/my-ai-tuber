@@ -1,3 +1,4 @@
+"""测试用 ASR：返回固定字符串，用于不接 Whisper 时验证 /pipeline。"""
 from __future__ import annotations
 
 from .base import BaseASR

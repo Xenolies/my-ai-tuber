@@ -1,3 +1,8 @@
+"""人设配置加载与 system_prompt 构建。
+
+把 ``config/persona_config.yaml`` 渲染成一段中文 system prompt，
+注入到 LLM 插件的 ``system_prompt`` 参数里。
+"""
 from __future__ import annotations
 
 from pathlib import Path
@@ -10,12 +15,24 @@ DEFAULT_PERSONA_PATH = (
 
 
 def load_persona(path: Path | str | None = None) -> dict:
+    """读取 persona 配置；未指定路径时使用项目根下默认路径。"""
     p = Path(path) if path else DEFAULT_PERSONA_PATH
     with open(p, "r", encoding="utf-8") as f:
         return yaml.safe_load(f) or {}
 
 
 def build_system_prompt(persona: dict) -> str:
+    """把 persona dict 渲染为多行中文 system prompt。
+
+    输入结构（来自 persona_config.yaml）：
+      - identity: name/age/occupation/background/personality_type
+      - language_style: vocabulary/sentence_pattern/emotional_tone/taboos
+      - output_format: rules/allowed_emotion_tags/examples{good,bad}
+      - behavior_patterns: response_strategy/interaction_style/special_skills
+      - knowledge_domains: expertise/limitations
+
+    缺字段会被静默跳过，不会抛错。
+    """
     identity = persona.get("identity", {}) or {}
     style = persona.get("language_style", {}) or {}
     output_fmt = persona.get("output_format", {}) or {}
@@ -24,6 +41,7 @@ def build_system_prompt(persona: dict) -> str:
 
     lines: list[str] = []
 
+    # 基本身份
     name = identity.get("name", "")
     age = identity.get("age", "")
     occupation = identity.get("occupation", "")
@@ -35,6 +53,7 @@ def build_system_prompt(persona: dict) -> str:
     if ptype:
         lines.append(f"人格类型：{ptype}")
 
+    # 说话风格
     if style:
         lines.append("【说话风格】")
         if style.get("vocabulary"):
@@ -46,6 +65,7 @@ def build_system_prompt(persona: dict) -> str:
         if style.get("taboos"):
             lines.append(f"- 禁忌：{style['taboos']}")
 
+    # 输出格式硬约束（情绪 tag、禁止 emoji 等由这里指定）
     rules = output_fmt.get("rules") or []
     if rules:
         lines.append("【输出格式硬约束】")
@@ -55,6 +75,7 @@ def build_system_prompt(persona: dict) -> str:
     if tags:
         lines.append(f"【允许的情绪标签】{ '、'.join(tags) }")
 
+    # 正反例：给 LLM 看一眼期望的输出形态，对齐效果比单纯写规则好
     examples = output_fmt.get("examples") or {}
     good = examples.get("good") or []
     bad = examples.get("bad") or []
@@ -65,6 +86,7 @@ def build_system_prompt(persona: dict) -> str:
         lines.append("【反例（禁止这样输出）】")
         lines.extend(f"- {b}" for b in bad)
 
+    # 行为模式
     if behavior:
         if behavior.get("response_strategy"):
             lines.append(f"【应答策略】{behavior['response_strategy']}")
@@ -74,6 +96,7 @@ def build_system_prompt(persona: dict) -> str:
         if skills:
             lines.append(f"【擅长】{ '、'.join(skills) }")
 
+    # 知识领域 / 能力边界
     if knowledge:
         expertise = knowledge.get("expertise") or []
         limitations = knowledge.get("limitations") or []

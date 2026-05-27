@@ -141,3 +141,107 @@ html, body {
 
 .motion-btn:hover { background: #ffd6e7; }
 .motion-btn:active { transform: translateY(1px); }
+
+a.motion-btn {
+  text-decoration: none;
+  display: inline-block;
+  line-height: 1;
+}
+
+/* ====== 历史面板 ====== */
+#history-panel {
+  position: absolute;
+  top: 64px;
+  right: 16px;
+  width: min(360px, 88vw);
+  max-height: calc(100vh - 100px);
+  background: rgba(255, 255, 255, 0.96);
+  border-radius: 14px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.14);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  z-index: 50;
+}
+
+.history-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 14px;
+  border-bottom: 1px solid #f0d9e5;
+  font-weight: 600;
+  color: #c44d8b;
+  font-size: 14px;
+}
+
+.history-head > div { display: flex; gap: 6px; }
+
+.ghost-btn {
+  border: none;
+  background: transparent;
+  color: #888;
+  cursor: pointer;
+  font-size: 13px;
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+.ghost-btn:hover { background: #fde6f0; color: #c44d8b; }
+
+#history-list {
+  padding: 10px 12px;
+  overflow-y: auto;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#history-list:empty::before {
+  content: "（暂无对话历史）";
+  color: #bbb;
+  font-size: 13px;
+  text-align: center;
+  padding: 20px 0;
+}
+
+.bubble {
+  max-width: 88%;
+  padding: 8px 12px;
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 1.55;
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+
+.bubble.user {
+  align-self: flex-end;
+  background: #c44d8b;
+  color: #fff;
+  border-bottom-right-radius: 4px;
+}
+
+.bubble.assistant {
+  align-self: flex-start;
+  background: #fde6f0;
+  color: #333;
+  border-bottom-left-radius: 4px;
+}
+
+.bubble.monologue {
+  align-self: center;
+  background: #eef0ff;
+  color: #555;
+  font-style: italic;
+  font-size: 13px;
+  max-width: 92%;
+}
+
+.bubble .ts {
+  display: block;
+  font-size: 11px;
+  opacity: 0.7;
+  margin-bottom: 2px;
+  font-style: normal;
+}

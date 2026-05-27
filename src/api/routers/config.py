@@ -1,11 +1,28 @@
+"""/config 路由：读写 LLM、人设、弹幕、直播会话与 ASR 配置。
+
+写入后必须 **重启服务** 才能生效（PM 启动期一次性装配）。
+"""
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from ..deps import get_llm_config, get_persona_config, save_llm_config, save_persona_config
+from ..deps import (
+    get_asr_config,
+    get_danmaku_config,
+    get_live_section,
+    get_llm_config,
+    get_monologue_config,
+    get_persona_config,
+    save_asr_config,
+    save_danmaku_config,
+    save_live_section,
+    save_llm_config,
+    save_monologue_config,
+    save_persona_config,
+)
 
 router = APIRouter(prefix="/config", tags=["配置管理"])
 
@@ -32,6 +49,59 @@ class PersonaConfigModel(BaseModel):
     knowledge_domains: dict[str, Any] = {}
 
 
+class DanmakuConfigModel(BaseModel):
+    """B 站直播弹幕配置。
+
+    - room_id 必填，sessdata 可空（游客模式）
+    - admin_uids：管理员 UID 列表，弹幕里这些 UID 发的消息会被标为 admin 角色，
+      享有插队 + 命令权限。可在前端用逗号分隔输入；为空表示不显式指定。
+    """
+    room_id: int = 0
+    sessdata: str = ""
+    admin_uids: list[int] = []
+
+
+class LiveConfigModel(BaseModel):
+    """LiveSession 顶层段。audio_output_device 留空走系统默认扬声器。"""
+    audio_output_device: str | int | None = None
+
+
+class MonologueConfigModel(BaseModel):
+    """自言自语顶层段。enabled 控制 LiveSession 是否启动空闲触发器。"""
+    enabled: bool = False
+    idle_seconds: float = 30.0
+    jitter_seconds: float = 10.0
+    history_size: int = Field(default=3, ge=0)
+
+
+class WhisperParams(BaseModel):
+    """faster-whisper + webrtcvad 参数。"""
+    model_size: str = "base"
+    device: Literal["cuda", "cpu"] = "cuda"
+    compute_type: str = "float16"
+    language: str = "zh"
+    input_device: str | int | None = None
+    vad_aggressiveness: int = Field(default=2, ge=0, le=3)
+    silence_ms: int = 600
+    min_speech_ms: int = 300
+
+
+class ASRConfigModel(BaseModel):
+    """ASR 段：``impl=mock|whisper`` 决定 class，params 仅 whisper 用。"""
+    impl: Literal["mock", "whisper"] = "mock"
+    params: WhisperParams | None = None
+
+
+# 内部映射：impl 标识 → 完整 class 路径
+_ASR_IMPL_TO_CLASS = {
+    "mock": "src.plugins.asr.mock_asr.MockASR",
+    "whisper": "src.plugins.asr.whisper_asr.WhisperASR",
+}
+_ASR_CLASS_TO_IMPL = {v: k for k, v in _ASR_IMPL_TO_CLASS.items()}
+
+
+# ---------- LLM ----------
+
 @router.get("/llm", response_model=LLMConfigModel)
 async def get_llm():
     return get_llm_config()
@@ -44,6 +114,8 @@ async def update_llm(cfg: LLMConfigModel):
     return data
 
 
+# ---------- Persona ----------
+
 @router.get("/persona", response_model=PersonaConfigModel)
 async def get_persona():
     return get_persona_config()
@@ -54,3 +126,74 @@ async def update_persona(cfg: PersonaConfigModel):
     data = cfg.model_dump()
     save_persona_config(data)
     return data
+
+
+# ---------- Danmaku ----------
+
+@router.get("/danmaku", response_model=DanmakuConfigModel)
+async def get_danmaku():
+    return get_danmaku_config()
+
+
+@router.put("/danmaku", response_model=DanmakuConfigModel)
+async def update_danmaku(cfg: DanmakuConfigModel):
+    data = cfg.model_dump()
+    save_danmaku_config(data)
+    return data
+
+
+# ---------- LiveSession ----------
+
+@router.get("/live", response_model=LiveConfigModel)
+async def get_live():
+    return get_live_section()
+
+
+@router.put("/live", response_model=LiveConfigModel)
+async def update_live(cfg: LiveConfigModel):
+    data = cfg.model_dump()
+    save_live_section(data)
+    return data
+
+
+# ---------- Monologue ----------
+
+@router.get("/monologue", response_model=MonologueConfigModel)
+async def get_monologue():
+    return get_monologue_config()
+
+
+@router.put("/monologue", response_model=MonologueConfigModel)
+async def update_monologue(cfg: MonologueConfigModel):
+    data = cfg.model_dump()
+    save_monologue_config(data)
+    return data
+
+
+# ---------- ASR ----------
+
+@router.get("/asr", response_model=ASRConfigModel)
+async def get_asr():
+    """返回当前 ASR 段，按 class 反查 impl 标识。"""
+    raw = get_asr_config()
+    cls = raw.get("class", "")
+    impl = _ASR_CLASS_TO_IMPL.get(cls, "mock")
+    params_raw = raw.get("params") or {}
+    if impl == "whisper":
+        params = WhisperParams(**params_raw)
+    else:
+        params = None
+    return ASRConfigModel(impl=impl, params=params)
+
+
+@router.put("/asr", response_model=ASRConfigModel)
+async def update_asr(cfg: ASRConfigModel):
+    """按 impl 切换 class；mock 段不写 params 保持简洁。"""
+    impl = cfg.impl
+    cls = _ASR_IMPL_TO_CLASS[impl]
+    data: dict[str, Any] = {"class": cls}
+    if impl == "whisper":
+        params = cfg.params or WhisperParams()
+        data["params"] = params.model_dump()
+    save_asr_config(data)
+    return cfg

@@ -1,3 +1,4 @@
+"""测试用 LLM：原样回声，用于不联网时验证插件链路。"""
 from __future__ import annotations
 
 from .base import BaseLLM
