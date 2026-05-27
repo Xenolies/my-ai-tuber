@@ -14,12 +14,14 @@ from ..deps import (
     get_danmaku_config,
     get_live_section,
     get_llm_config,
+    get_memory_config,
     get_monologue_config,
     get_persona_config,
     save_asr_config,
     save_danmaku_config,
     save_live_section,
     save_llm_config,
+    save_memory_config,
     save_monologue_config,
     save_persona_config,
 )
@@ -74,6 +76,24 @@ class MonologueConfigModel(BaseModel):
     history_size: int = Field(default=3, ge=0)
 
 
+class MemoryConfigModel(BaseModel):
+    """长期记忆顶层段（Memory）。
+
+    - enabled：总开关；切到 MilvusMemory 后改 true 才生效
+    - history_turns：短期窗口轮次（一轮=user+assistant 两条）
+    - recall_*：召回参数（top_k / threshold / 最大拼入字符）
+    - recall_refresh_on_turn：每轮对话末尾是否异步刷新召回缓存
+    - auto_pick_enabled：写入策略 3（LLM 后处理判断），开销大默认关
+    """
+    enabled: bool = False
+    history_turns: int = Field(default=6, ge=0)
+    recall_top_k: int = Field(default=5, ge=1)
+    recall_threshold: float = Field(default=0.6, ge=0.0, le=1.0)
+    recall_max_chars: int = Field(default=600, ge=0)
+    recall_refresh_on_turn: bool = True
+    auto_pick_enabled: bool = False
+
+
 class WhisperParams(BaseModel):
     """faster-whisper + webrtcvad 参数。"""
     model_size: str = "base"
@@ -84,6 +104,9 @@ class WhisperParams(BaseModel):
     vad_aggressiveness: int = Field(default=2, ge=0, le=3)
     silence_ms: int = 600
     min_speech_ms: int = 300
+    model_repo: str = "XXXXRT/faster-whisper"
+    model_path: str | None = None
+    cache_dir: str | None = None
 
 
 class ASRConfigModel(BaseModel):
@@ -167,6 +190,20 @@ async def get_monologue():
 async def update_monologue(cfg: MonologueConfigModel):
     data = cfg.model_dump()
     save_monologue_config(data)
+    return data
+
+
+# ---------- Memory ----------
+
+@router.get("/memory", response_model=MemoryConfigModel)
+async def get_memory():
+    return get_memory_config()
+
+
+@router.put("/memory", response_model=MemoryConfigModel)
+async def update_memory(cfg: MemoryConfigModel):
+    data = cfg.model_dump()
+    save_memory_config(data)
     return data
 
 

@@ -8,11 +8,14 @@
 CPU 推理 0.5B 模型一句 1-3s，故所有调用都从后台线程触发，不阻塞主路径。
 
 模型 lazy load（首次 summarize 时加载），避免阻塞 uvicorn 启动。
+
+模型来源优先级：``model_path`` 本地目录 > ``model_repo`` ModelScope 下载到 ``cache_dir``。
 """
 from __future__ import annotations
 
 import logging
 import threading
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -26,17 +29,56 @@ class LocalSummarizer:
 
     def __init__(
         self,
-        model_path: str,
+        model_path: str | None = None,
+        model_repo: str | None = None,
+        cache_dir: str | None = None,
         device: str = "cpu",
         max_new_tokens: int = 80,
     ) -> None:
         self._model_path = model_path
+        self._model_repo = model_repo
+        self._cache_dir = cache_dir
         self._device = device
         self._max_new_tokens = max_new_tokens
         self._tokenizer = None
         self._model = None
         self._lock = threading.Lock()
         self._broken = False  # 加载失败后置位，避免反复重试
+
+    def _resolve_path(self) -> str | None:
+        """定位本地目录或触发 ModelScope 下载，失败返回 None（调用方走 broken 分支）。"""
+        repo_root = Path(__file__).resolve().parents[3]
+
+        if self._model_path:
+            p = Path(self._model_path)
+            if not p.is_absolute():
+                p = repo_root / p
+            if p.exists():
+                return str(p)
+            logger.warning("[memory] summarizer model_path 不存在，回退到 ModelScope: %s", p)
+
+        if not self._model_repo:
+            logger.warning("[memory] summarizer 未提供 model_path 或 model_repo，禁用")
+            return None
+
+        try:
+            from modelscope import snapshot_download
+        except ImportError as e:
+            logger.warning("[memory] modelscope 未安装且 summarizer_model_path 不可用: %s", e)
+            return None
+
+        cache_dir = Path(self._cache_dir) if self._cache_dir else (repo_root / "models" / "summarizer")
+        if not cache_dir.is_absolute():
+            cache_dir = repo_root / cache_dir
+        cache_dir.mkdir(parents=True, exist_ok=True)
+
+        try:
+            logger.info("[memory] ModelScope 下载 summarizer repo=%s cache=%s",
+                        self._model_repo, cache_dir)
+            return snapshot_download(self._model_repo, cache_dir=str(cache_dir))
+        except Exception as e:
+            logger.warning("[memory] summarizer ModelScope 下载失败: %s", e)
+            return None
 
     def _ensure_loaded(self) -> bool:
         if self._broken:
@@ -53,13 +95,17 @@ class LocalSummarizer:
                 logger.warning("[memory] transformers/torch 未安装，summarizer 关闭: %s", e)
                 self._broken = True
                 return False
+            load_path = self._resolve_path()
+            if load_path is None:
+                self._broken = True
+                return False
             try:
-                logger.info("[memory] 加载 summarizer model=%s device=%s",
-                            self._model_path, self._device)
-                tok = AutoTokenizer.from_pretrained(self._model_path, trust_remote_code=True)
+                logger.info("[memory] 加载 summarizer path=%s device=%s",
+                            load_path, self._device)
+                tok = AutoTokenizer.from_pretrained(load_path, trust_remote_code=True)
                 dtype = torch.float16 if self._device != "cpu" else torch.float32
                 model = AutoModelForCausalLM.from_pretrained(
-                    self._model_path,
+                    load_path,
                     torch_dtype=dtype,
                     trust_remote_code=True,
                 )

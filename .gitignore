@@ -71,3 +71,7 @@ output/
 /models/asr_fast_whisper/README.md
 /Live2d/
 /logs/
+/models/embedder/._____temp/
+/models/embedder/.lock/
+/models/embedder/BAAI/
+/data/memory.db/

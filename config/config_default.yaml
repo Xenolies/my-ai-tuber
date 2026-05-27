@@ -18,8 +18,30 @@ Plugin:
     #   vad_aggressiveness: 2       # 0~3，越大越严
     #   silence_ms: 600             # 静音多少毫秒判定一句结束
     #   min_speech_ms: 300          # 一句最少要有这么多语音才转写
-    #   model_path: null            # 指定本地模型目录（含 model.bin），优先于 ModelScope 下载；可写绝对路径或相对仓库根
-    #   cache_dir: null             # ModelScope 下载缓存目录，默认 models/asr_fast_whisper
+    #
+    #   # ---- 模型来源（model_path 与 model_repo 二选一，path 优先） ----
+    #   #
+    #   # model_repo: ModelScope 仓库 ID，格式 "{owner}/{repo}"
+    #   #   - 留空或不填则不会下载；此时必须提供 model_path
+    #   #   - 仓库内目录命名约定：faster-whisper-{size} 或 faster-distil-whisper-{size}
+    #   #     例如 size=base，则会在下载根目录里查找子目录 faster-whisper-base/
+    #   #   - 国内默认值 "XXXXRT/faster-whisper" 已聚合多 size，按 model_size 自动选子目录
+    #   model_repo: "XXXXRT/faster-whisper"
+    #
+    #   # model_path: 本地模型目录（指向单个 size 的目录，不是 model_repo 的根）
+    #   #   - 路径分隔符：Windows 下正反斜杠都行，YAML 里建议统一用 "/"
+    #   #   - 相对路径相对仓库根（即 config.yaml 所在目录的上一级）
+    #   #     例：models/asr_fast_whisper/XXXXRT/faster-whisper/faster-whisper-base
+    #   #   - 绝对路径直接生效，例：D:/models/faster-whisper-base
+    #   #   - 目录里必须含 model.bin（faster-whisper CTranslate2 格式），否则启动失败
+    #   #   - 留空（null）= 走 model_repo + cache_dir 的下载流程
+    #   model_path: null
+    #
+    #   # cache_dir: ModelScope 下载缓存目录（仅在 model_path 为空且需下载时生效）
+    #   #   - 相对路径相对仓库根；绝对路径直接生效
+    #   #   - 留空 = 仓库根/models/asr_fast_whisper
+    #   #   - ModelScope 会在此目录下按 "{owner}/{repo}" 建子目录存放模型
+    #   cache_dir: null
   tts:
     class: src.plugins.tts.edge_tts_plugin.EdgeTTS
     params:
@@ -45,20 +67,67 @@ Plugin:
       sessdata: ""        # 可选，留空走游客模式
   # 长期记忆插件（默认走 noop，安装好 pymilvus + sentence-transformers 后切到 milvus）
   memory:
-    #class: src.plugins.memory.base.NoopMemory
-     切到 Milvus Lite 本地存储：取消下面注释，并把 NoopMemory 那行注释掉
-     class: src.plugins.memory.milvus_memory.MilvusMemory
-     params:
-       db_path: "./data/memory.db"
-       collection: "long_term"
-       embed_model_path: "BAAI/bge-small-zh-v1.5"   # 或本地目录绝对路径
-       embed_dim: 512
-       embed_device: "cpu"          # cpu / cuda
-       summarize_enabled: true      # 每轮 turn 自动总结后再写
-       summarizer_model_path: "Qwen/Qwen2.5-0.5B-Instruct"
-       summarizer_device: "cpu"
-       summarizer_max_new_tokens: 80
-       summary_min_chars: 80        # 短对话直接原文存，不过 summarizer
+    class: src.plugins.memory.base.NoopMemory
+    # 切到 Milvus Lite 本地存储：注释掉上面 NoopMemory，启用下面整段
+    # class: src.plugins.memory.milvus_memory.MilvusMemory
+    # params:
+    #   # ---- 存储 ----
+    #   #
+    #   # db_path: Milvus Lite 单文件数据库路径（不是目录！.db 文件本身）
+    #   #   - 相对路径相对仓库根；绝对路径直接生效
+    #   #   - 上层目录会自动创建（如 ./data 不存在会建出来）
+    #   #   - 换 embed_dim 后必须手删此文件，否则启动会报维度 mismatch
+    #   db_path: "./data/memory.db"
+    #   collection: "long_term"                      # Milvus collection 名，自定义即可
+    #
+    #   # ---- embedder（向量化模型，必配；path 与 repo 二选一） ----
+    #   #
+    #   # embed_model_path: 本地 sentence-transformers 模型目录
+    #   #   - 相对路径相对仓库根；绝对路径直接生效
+    #   #     例：models/embedder/AI-ModelScope/bge-small-zh-v1.5
+    #   #     例：D:/models/bge-small-zh-v1.5
+    #   #   - 目录里需含 config.json + pytorch_model.bin (或 model.safetensors) +
+    #   #     tokenizer.json + modules.json 等 sentence-transformers 标配文件
+    #   #   - 留空 = 走 embed_model_repo 下载
+    #   embed_model_path: null
+    #
+    #   # embed_model_repo: ModelScope 仓库 ID，格式 "{owner}/{repo}"
+    #   #   - 仅在 embed_model_path 为空时使用
+    #   #   - BGE 系列 ModelScope 上的 owner 通常是 AI-ModelScope；请上 modelscope.cn
+    #   #     搜确认后填写（示例值未经验证）
+    #   embed_model_repo: "AI-ModelScope/bge-small-zh-v1.5"
+    #
+    #   # embed_cache_dir: ModelScope 下载缓存目录
+    #   #   - 相对路径相对仓库根；绝对路径直接生效
+    #   #   - 留空 = 仓库根/models/embedder
+    #   embed_cache_dir: null
+    #
+    #   embed_dim: 512                               # BGE-small=512；换模型记得改
+    #   embed_device: "cpu"                          # cpu / cuda
+    #
+    #   # ---- summarizer（可选；turn 类入库前过一道摘要，path 与 repo 二选一） ----
+    #   #
+    #   summarize_enabled: true                      # 关掉则全部原文入库
+    #
+    #   # summarizer_model_path: 本地 HF transformers 格式模型目录
+    #   #   - 相对路径相对仓库根；绝对路径直接生效
+    #   #     例：models/summarizer/Qwen/Qwen2.5-0.5B-Instruct
+    #   #   - 目录里需含 config.json + tokenizer.json + model.safetensors 等
+    #   #   - 留空 = 走 summarizer_model_repo 下载；下载失败时 summarizer 自动禁用
+    #   #     （记忆仍能写入，只是不摘要）
+    #   summarizer_model_path: null
+    #
+    #   # summarizer_model_repo: ModelScope 仓库 ID
+    #   summarizer_model_repo: "Qwen/Qwen2.5-0.5B-Instruct"
+    #
+    #   # summarizer_cache_dir: ModelScope 下载缓存目录
+    #   #   - 相对路径相对仓库根；绝对路径直接生效
+    #   #   - 留空 = 仓库根/models/summarizer
+    #   summarizer_cache_dir: null
+    #
+    #   summarizer_device: "cpu"                     # cpu / cuda
+    #   summarizer_max_new_tokens: 80
+    #   summary_min_chars: 80                        # 短对话直接原文存，不过 summarizer
 
 Monologue:
   enabled: true

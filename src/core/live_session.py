@@ -130,6 +130,9 @@ class LiveSession:
         # monologue 独立生命周期：与 _running（输入源生命周期）解耦
         self._mono_running = threading.Event()
         self._mono_lock = threading.Lock()
+        # 输入忙碌标志：输入源有未处理输入或正在处理时置位，monologue 据此暂停触发。
+        # _enqueue set，worker 在 Empty 分支（队列彻底排空）clear，stop() 兜底 clear。
+        self._mono_paused = threading.Event()
 
     # ---- 状态查询 ----
 
@@ -249,6 +252,7 @@ class LiveSession:
                     logger.warning("worker join 失败: %s", e)
             self._worker = None
             self._source = None
+            self._mono_paused.clear()
             return self.status()
 
     # ---- 自言自语：独立生命周期 ----
@@ -369,6 +373,7 @@ class LiveSession:
         priority = (int(role), next(self._seq))
         try:
             self._queue.put_nowait((priority, item))
+            self._mono_paused.set()
         except Exception:
             logger.warning("live session 队列已满，丢弃: %s", item)
 
@@ -381,10 +386,13 @@ class LiveSession:
                 # 1s 超时让 stop 信号有机会被检查到
                 _priority, item = self._queue.get(timeout=1.0)
             except Empty:
+                # 队列彻底排空：解除 monologue 暂停
+                self._mono_paused.clear()
                 if not self._running.is_set():
                     return
                 continue
             if item is _SHUTDOWN:
+                self._mono_paused.clear()
                 return
             try:
                 self._process_one(item)
@@ -888,11 +896,18 @@ class LiveSession:
         独白生成与播放直接在本线程内完成（不走输入源 worker 队列）——这样
         即使 ``self._running`` 没开，独白也能独立工作。音频播放走 ``_play_lock``
         与输入源 worker 互斥，保证不会叠音。
+
+        输入忙碌时（``_mono_paused`` 置位）跳过本轮并重置计时基线，避免输入
+        处理完后立刻紧跟一句独白。
         """
         while self._mono_running.is_set():
             time.sleep(1.0)
             if not self._mono_running.is_set():
                 return
+            if self._mono_paused.is_set():
+                # 输入处理期间不触发；同时把基线推到当下，恢复后从零计时
+                self._last_activity_ts = time.monotonic()
+                continue
             idle = time.monotonic() - self._last_activity_ts
             if idle < self._next_idle_threshold:
                 continue

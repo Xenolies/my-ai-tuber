@@ -508,6 +508,18 @@ async function reloadConfig(name) {
         jitter_seconds: data.jitter_seconds,
         history_size: data.history_size,
       });
+    } else if (name === "memory") {
+      const data = await jsonFetch("/config/memory");
+      const form = $("form-memory");
+      fillForm(form, {
+        enabled: data.enabled ? "true" : "false",
+        history_turns: data.history_turns,
+        recall_top_k: data.recall_top_k,
+        recall_threshold: data.recall_threshold,
+        recall_max_chars: data.recall_max_chars,
+        recall_refresh_on_turn: data.recall_refresh_on_turn ? "true" : "false",
+        auto_pick_enabled: data.auto_pick_enabled ? "true" : "false",
+      });
     } else if (name === "asr") {
       const data = await jsonFetch("/config/asr");
       const form = $("form-asr");
@@ -561,6 +573,18 @@ async function saveConfig(name, btn) {
       ]);
       payload.enabled = enabledRaw === "true";
       url = "/config/monologue";
+    } else if (name === "memory") {
+      const form = $("form-memory");
+      payload = readForm(form, [
+        { name: "history_turns", type: "number" },
+        { name: "recall_top_k", type: "number" },
+        { name: "recall_threshold", type: "number" },
+        { name: "recall_max_chars", type: "number" },
+      ]);
+      payload.enabled = form.elements.enabled.value === "true";
+      payload.recall_refresh_on_turn = form.elements.recall_refresh_on_turn.value === "true";
+      payload.auto_pick_enabled = form.elements.auto_pick_enabled.value === "true";
+      url = "/config/memory";
     } else {
       const form = $("form-asr");
       const impl = form.elements.impl.value || "mock";
@@ -575,6 +599,9 @@ async function saveConfig(name, btn) {
           { name: "vad_aggressiveness", type: "number" },
           { name: "silence_ms", type: "number" },
           { name: "min_speech_ms", type: "number" },
+          { name: "model_repo", type: "string" },
+          { name: "model_path", type: "nullable-string" },
+          { name: "cache_dir", type: "nullable-string" },
         ]);
       }
       payload = { impl, params };
@@ -617,6 +644,7 @@ async function reloadLiveTab() {
   reloadConfig("danmaku");
   reloadConfig("live");
   reloadConfig("monologue");
+  reloadConfig("memory");
   reloadConfig("asr");
 }
 TAB_LOADERS.live = reloadLiveTab;

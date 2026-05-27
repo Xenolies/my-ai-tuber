@@ -5,11 +5,18 @@
 ``MilvusMemory.on_register`` 持有实例，生命周期与之绑定。
 
 默认推荐 BGE-small-zh-v1.5（~100MB / 512 维），平衡体积与效果。
+
+模型来源优先级：
+  1) ``model_path`` 显式指定的本地目录（绝对或相对仓库根，含 config.json 即可）；
+  2) 否则用 ``model_repo`` 从 ModelScope 下载到 ``cache_dir``。
+HuggingFace Hub ID 不再作为默认 fallback——国内访问 HF 会卡死，必须走
+ModelScope 镜像或本地目录。
 """
 from __future__ import annotations
 
 import logging
 import threading
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -27,11 +34,15 @@ class LocalEmbedder:
 
     def __init__(
         self,
-        model_path: str,
+        model_path: str | None = None,
+        model_repo: str | None = None,
+        cache_dir: str | None = None,
         device: str = "cpu",
         normalize: bool = True,
     ) -> None:
         self._model_path = model_path
+        self._model_repo = model_repo
+        self._cache_dir = cache_dir
         self._device = device
         self._normalize = normalize
         self._model = None
@@ -56,13 +67,49 @@ class LocalEmbedder:
                     "sentence-transformers 未安装；记忆插件需要本地向量化模型。"
                     "请 pip install -r requirements.txt"
                 ) from e
-            logger.info("[memory] 加载 embedder model=%s device=%s",
-                        self._model_path, self._device)
-            self._model = SentenceTransformer(self._model_path, device=self._device)
+            load_path = self._resolve_path()
+            logger.info("[memory] 加载 embedder path=%s device=%s",
+                        load_path, self._device)
+            self._model = SentenceTransformer(load_path, device=self._device)
             # 通过一次 dummy 推理拿到维度——sentence-transformers 没直接暴露 dim
             sample = self._model.encode(["test"], normalize_embeddings=self._normalize)
             self._dim = int(sample.shape[1])
             logger.info("[memory] embedder 就绪 dim=%d", self._dim)
+
+    def _resolve_path(self) -> str:
+        """定位本地目录或触发 ModelScope 下载，返回可直接传给 SentenceTransformer 的路径。"""
+        repo_root = Path(__file__).resolve().parents[3]
+
+        if self._model_path:
+            p = Path(self._model_path)
+            if not p.is_absolute():
+                p = repo_root / p
+            if p.exists():
+                return str(p)
+            logger.warning("[memory] embedder model_path 不存在，回退到 ModelScope 下载: %s", p)
+
+        if not self._model_repo:
+            raise RuntimeError(
+                "embedder 未提供 model_path 或 model_repo；请在 config.yaml 的 "
+                "Plugin.memory.params 中配置 embed_model_repo（ModelScope ID）"
+            )
+
+        try:
+            from modelscope import snapshot_download
+        except ImportError as e:
+            raise RuntimeError(
+                "modelscope 未安装且 embed_model_path 不可用；"
+                "请 pip install modelscope 或提供本地模型路径"
+            ) from e
+
+        cache_dir = Path(self._cache_dir) if self._cache_dir else (repo_root / "models" / "embedder")
+        if not cache_dir.is_absolute():
+            cache_dir = repo_root / cache_dir
+        cache_dir.mkdir(parents=True, exist_ok=True)
+
+        logger.info("[memory] ModelScope 下载 embedder repo=%s cache=%s",
+                    self._model_repo, cache_dir)
+        return snapshot_download(self._model_repo, cache_dir=str(cache_dir))
 
     def encode(self, texts: list[str]) -> "np.ndarray":
         """编码一批文本为向量；自动 L2 归一化以便与 IP 距离配合做 cosine。"""

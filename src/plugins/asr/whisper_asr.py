@@ -51,6 +51,7 @@ class WhisperASR(BaseASR):
         silence_ms: int = 600,
         min_speech_ms: int = 300,
         model_path: str | None = None,
+        model_repo: str = "XXXXRT/faster-whisper",
         cache_dir: str | None = None,
         name: str | None = None,
     ) -> None:
@@ -64,6 +65,7 @@ class WhisperASR(BaseASR):
         self._silence_ms = int(silence_ms)
         self._min_speech_ms = int(min_speech_ms)
         self._model_path = model_path
+        self._model_repo = model_repo
         self._cache_dir = cache_dir
 
         self._model: Any = None
@@ -75,8 +77,9 @@ class WhisperASR(BaseASR):
 
         模型来源优先级：
           1) ``model_path`` 显式指定的本地目录（绝对或相对仓库根）；
-          2) 未指定时从 ModelScope 下载 ``XXXXRT/faster-whisper`` 到 ``cache_dir``
-             （默认 ``models/asr_fast_whisper``），按 ``model_size`` 选子目录。
+          2) 未指定时从 ModelScope 下载 ``model_repo``（默认 ``XXXXRT/faster-whisper``）
+             到 ``cache_dir``（默认 ``models/asr_fast_whisper``），按 ``model_size``
+             选子目录。
 
         失败不抛（让进程能起来），只是 model=None 后续 transcribe 返回空。
         但失败属于"用户最终会发现 ASR 不工作"的硬故障，日志用 error 级别。
@@ -135,9 +138,9 @@ class WhisperASR(BaseASR):
         cache_dir.mkdir(parents=True, exist_ok=True)
 
         try:
-            model_dir = snapshot_download("XXXXRT/faster-whisper", cache_dir=str(cache_dir))
+            model_dir = snapshot_download(self._model_repo, cache_dir=str(cache_dir))
         except Exception as e:
-            logger.error("ModelScope 下载 faster-whisper 失败，ASR 将不可用: %s", e)
+            logger.error("ModelScope 下载 %s 失败，ASR 将不可用: %s", self._model_repo, e)
             return None
 
         # XXXXRT/faster-whisper 子目录命名是 `faster-whisper-{size}` 或 `faster-distil-whisper-{size}`，

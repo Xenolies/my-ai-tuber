@@ -138,6 +138,49 @@
           <p class="status" id="status-monologue"></p>
         </div>
 
+        <div class="config-card">
+          <div class="config-card-head">
+            <h4>长期记忆</h4>
+            <div class="actions">
+              <button class="btn ghost" data-cfg="memory" data-act="reload">刷新</button>
+              <button class="btn primary" data-cfg="memory" data-act="save">保存</button>
+            </div>
+          </div>
+          <form id="form-memory" class="form" autocomplete="off">
+            <label>启用（需配 MilvusMemory 插件）
+              <select name="enabled">
+                <option value="true">开</option>
+                <option value="false">关</option>
+              </select>
+            </label>
+            <label>短期窗口轮次（history_turns）
+              <input name="history_turns" type="number" min="0" step="1" placeholder="如 6" />
+            </label>
+            <label>召回 top_k
+              <input name="recall_top_k" type="number" min="1" step="1" placeholder="如 5" />
+            </label>
+            <label>召回相似度阈值（0~1）
+              <input name="recall_threshold" type="number" min="0" max="1" step="0.05" placeholder="如 0.6" />
+            </label>
+            <label>召回最大字符
+              <input name="recall_max_chars" type="number" min="0" step="50" placeholder="如 600" />
+            </label>
+            <label>每轮刷新召回缓存
+              <select name="recall_refresh_on_turn">
+                <option value="true">开</option>
+                <option value="false">关</option>
+              </select>
+            </label>
+            <label>auto_pick（LLM 后处理判断写入）
+              <select name="auto_pick_enabled">
+                <option value="true">开</option>
+                <option value="false">关</option>
+              </select>
+            </label>
+          </form>
+          <p class="status" id="status-memory"></p>
+        </div>
+
         <div class="config-card config-card-wide">
           <div class="config-card-head">
             <h4>ASR 引擎</h4>
@@ -186,6 +229,15 @@
               </label>
               <label>最短一句（ms）
                 <input name="min_speech_ms" type="number" min="100" />
+              </label>
+              <label>ModelScope 仓库 ID（model_repo）
+                <input name="model_repo" type="text" placeholder="XXXXRT/faster-whisper" />
+              </label>
+              <label>本地模型目录（model_path，可空）
+                <input name="model_path" type="text" placeholder="留空则按 model_repo 下载" />
+              </label>
+              <label>下载缓存目录（cache_dir，可空）
+                <input name="cache_dir" type="text" placeholder="留空=models/asr_fast_whisper" />
               </label>
             </div>
           </form>

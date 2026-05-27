@@ -15,6 +15,7 @@
       <excludeFolder url="file://$MODULE_DIR$/.claude" />
       <excludeFolder url="file://$MODULE_DIR$/Live2d" />
       <excludeFolder url="file://$MODULE_DIR$/output" />
+      <excludeFolder url="file://$MODULE_DIR$/data/memory.db" />
       <excludeFolder url="file://$MODULE_DIR$/logs" />
       <excludeFolder url="file://$MODULE_DIR$/models/asr_fast_whisper/._____temp" />
       <excludeFolder url="file://$MODULE_DIR$/models/asr_fast_whisper/.lock" />
@@ -34,6 +35,9 @@
       <excludeFolder url="file://$MODULE_DIR$/models/asr_fast_whisper/faster-whisper-small" />
       <excludeFolder url="file://$MODULE_DIR$/models/asr_fast_whisper/faster-whisper-small.en" />
       <excludeFolder url="file://$MODULE_DIR$/models/asr_fast_whisper/faster-whisper-tiny" />
+      <excludeFolder url="file://$MODULE_DIR$/models/embedder/._____temp" />
+      <excludeFolder url="file://$MODULE_DIR$/models/embedder/.lock" />
+      <excludeFolder url="file://$MODULE_DIR$/models/embedder/BAAI" />
     </content>
     <orderEntry type="inheritedJdk" />
     <orderEntry type="sourceFolder" forTests="false" />

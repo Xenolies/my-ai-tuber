@@ -28,11 +28,15 @@ class MilvusMemory(BaseMemory):
         self,
         db_path: str = "./data/memory.db",
         collection: str = "long_term",
-        embed_model_path: str = "BAAI/bge-small-zh-v1.5",
+        embed_model_path: str | None = None,
+        embed_model_repo: str | None = None,
+        embed_cache_dir: str | None = None,
         embed_dim: int = 512,
         embed_device: str = "cpu",
         summarize_enabled: bool = True,
         summarizer_model_path: str | None = None,
+        summarizer_model_repo: str | None = None,
+        summarizer_cache_dir: str | None = None,
         summarizer_device: str = "cpu",
         summarizer_max_new_tokens: int = 80,
         summary_min_chars: int = 80,
@@ -43,15 +47,25 @@ class MilvusMemory(BaseMemory):
         self._db_path = db_path
         self._collection = collection
         self._embed_dim = int(embed_dim)
-        self._summarize_enabled = bool(summarize_enabled) and bool(summarizer_model_path)
+        # summarize 启用条件：开关打开 + 至少配了 path 或 repo 之一
+        self._summarize_enabled = bool(summarize_enabled) and bool(
+            summarizer_model_path or summarizer_model_repo
+        )
         self._summary_min_chars = int(summary_min_chars)
         self._max_content_chars = int(max_content_chars)
 
-        self._embedder = LocalEmbedder(model_path=embed_model_path, device=embed_device)
+        self._embedder = LocalEmbedder(
+            model_path=embed_model_path,
+            model_repo=embed_model_repo,
+            cache_dir=embed_cache_dir,
+            device=embed_device,
+        )
         self._summarizer: LocalSummarizer | None = None
         if self._summarize_enabled:
             self._summarizer = LocalSummarizer(
                 model_path=summarizer_model_path,
+                model_repo=summarizer_model_repo,
+                cache_dir=summarizer_cache_dir,
                 device=summarizer_device,
                 max_new_tokens=summarizer_max_new_tokens,
             )

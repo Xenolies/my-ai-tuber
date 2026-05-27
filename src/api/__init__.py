@@ -64,7 +64,7 @@ if ADMIN_DIR.exists():
     app.mount("/admin-static", StaticFiles(directory=str(ADMIN_DIR)), name="admin-static")
 
 
-@app.get("/admin", include_in_schema=False)
+@app.get("/", include_in_schema=False)
 async def admin_page():
     """管理后台入口页。"""
     index = ADMIN_DIR / "index.html"
