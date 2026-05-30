@@ -113,3 +113,45 @@ async def clear(req: ClearRequest):
     )
     out = await asyncio.to_thread(pm.dispatch, msg)
     return out.payload or {"deleted": 0}
+
+
+class UpdateRequest(BaseModel):
+    content: str
+
+
+@router.put("/{memory_id}")
+async def update_memory(memory_id: str, req: UpdateRequest):
+    """编辑单条记忆的文本内容。"""
+    if not req.content.strip():
+        raise HTTPException(status_code=400, detail="content 不能为空")
+    pm = get_pm()
+    target = safe_first(pm, "memory")
+    msg = Message(
+        type="memory.update",
+        payload={"id": memory_id, "content": req.content},
+        source="api",
+        target=target,
+    )
+    out = await asyncio.to_thread(pm.dispatch, msg)
+    payload = out.payload or {}
+    if not payload.get("ok"):
+        raise HTTPException(status_code=404, detail="记忆不存在或更新失败")
+    return payload
+
+
+@router.delete("/{memory_id}")
+async def delete_memory(memory_id: str):
+    """删除单条记忆。"""
+    pm = get_pm()
+    target = safe_first(pm, "memory")
+    msg = Message(
+        type="memory.delete",
+        payload={"id": memory_id},
+        source="api",
+        target=target,
+    )
+    out = await asyncio.to_thread(pm.dispatch, msg)
+    payload = out.payload or {}
+    if not payload.get("ok"):
+        raise HTTPException(status_code=404, detail="记忆不存在或删除失败")
+    return payload

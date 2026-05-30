@@ -5,6 +5,8 @@
     memory.store  → memory.stored        payload {"id": str}
     memory.recall → memory.hits          payload [{"id","content","score","kind","ts","source_user"}, ...]
     memory.list   → memory.list.result   payload [...]
+    memory.update → memory.updated       payload {"id": str}
+    memory.delete → memory.deleted       payload {"id": str}
     memory.clear  → memory.cleared       payload {"deleted": int}
 
 kind 字段语义：
@@ -52,6 +54,16 @@ class BaseMemory(BasePlugin):
         """删除全部或指定 kind 的记忆，返回删除条数。"""
         ...
 
+    @abstractmethod
+    def update(self, memory_id: str, content: str) -> bool:
+        """更新单条记忆的文本内容；返回成功与否。"""
+        ...
+
+    @abstractmethod
+    def delete(self, memory_id: str) -> bool:
+        """删除单条记忆；返回成功与否。"""
+        ...
+
     def handle(self, msg: Message) -> Message:
         if msg.type == "memory.store":
             p = msg.payload or {}
@@ -87,6 +99,19 @@ class BaseMemory(BasePlugin):
                 payload={"deleted": self.clear(kind=p.get("kind"))},
             )
 
+        if msg.type == "memory.update":
+            p = msg.payload or {}
+            ok = self.update(
+                memory_id=str(p.get("id", "")),
+                content=p.get("content", ""),
+            )
+            return msg.reply("memory.updated", payload={"id": p.get("id"), "ok": ok})
+
+        if msg.type == "memory.delete":
+            p = msg.payload or {}
+            ok = self.delete(memory_id=str(p.get("id", "")))
+            return msg.reply("memory.deleted", payload={"id": p.get("id"), "ok": ok})
+
         raise ValueError(f"{self.name} 不支持消息类型: {msg.type}")
 
 
@@ -110,3 +135,9 @@ class NoopMemory(BaseMemory):
 
     def clear(self, kind: str | None = None) -> int:
         return 0
+
+    def update(self, memory_id: str, content: str) -> bool:
+        return False
+
+    def delete(self, memory_id: str) -> bool:
+        return False

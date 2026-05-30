@@ -121,6 +121,7 @@ const TAB_LOADERS = {
   plugins: () => loadPlugins(),
   llm: () => loadLLM(),
   persona: () => loadPersona(),
+  memory: () => loadMemory(),
 };
 
 function activateTab(name) {
@@ -648,6 +649,238 @@ async function reloadLiveTab() {
   reloadConfig("asr");
 }
 TAB_LOADERS.live = reloadLiveTab;
+
+// ====================================================================
+// 记忆管理
+// ====================================================================
+
+const KIND_LABELS = { turn: "对话", manual: "手动", auto_pick: "自动" };
+// 已知合法 kind 白名单：决定是否把 kind 当成 CSS class 落到 DOM 上
+const KNOWN_KINDS = new Set(["turn", "manual", "auto_pick"]);
+
+// 当前列表的查询上下文：null=最近列表，字符串=搜索关键字
+// 编辑/删除/新增后据此决定刷新走 list_recent 还是 search
+let _currentQuery = null;
+
+function formatTs(ts) {
+  if (!ts) return "";
+  const d = new Date(Number(ts) * 1000);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function makeMemoryHintRow(text) {
+  const tr = document.createElement("tr");
+  const td = document.createElement("td");
+  td.colSpan = 6;
+  td.className = "hint";
+  td.textContent = text;
+  tr.appendChild(td);
+  return tr;
+}
+
+function showMemoryHint(text) {
+  $("memory-tbody").replaceChildren(makeMemoryHintRow(text));
+}
+
+async function loadMemory() {
+  _currentQuery = null;
+  const input = $("memory-search-input");
+  if (input) input.value = "";
+  showMemoryHint("加载中…");
+  setStatus($("status-memory-mgmt"), "", "");
+  try {
+    const data = await jsonFetch("/memory/recent?limit=50");
+    renderMemoryTable(data || []);
+    setStatus($("status-memory-mgmt"), `共 ${(data || []).length} 条`, "ok");
+  } catch (e) {
+    setStatus($("status-memory-mgmt"), `加载失败：${e.message}`, "err");
+    showMemoryHint("加载失败");
+  }
+}
+
+// 刷新当前视图：搜索上下文下走搜索接口，否则走最近列表
+async function refreshMemoryView() {
+  if (_currentQuery) return searchMemory(_currentQuery);
+  return loadMemory();
+}
+
+function buildMemoryRow(r) {
+  const tr = document.createElement("tr");
+  tr.dataset.id = r.id;
+
+  const tdId = document.createElement("td");
+  tdId.className = "col-id";
+  tdId.textContent = r.id ?? "";
+  tr.appendChild(tdId);
+
+  const tdContent = document.createElement("td");
+  tdContent.className = "col-content";
+  const memDiv = document.createElement("div");
+  memDiv.className = "mem-content";
+  memDiv.textContent = r.content || "";
+  tdContent.appendChild(memDiv);
+  tr.appendChild(tdContent);
+
+  const tdKind = document.createElement("td");
+  tdKind.className = "col-kind";
+  const kindSpan = document.createElement("span");
+  kindSpan.classList.add("kind-tag");
+  if (KNOWN_KINDS.has(r.kind)) kindSpan.classList.add(r.kind);
+  kindSpan.textContent = KIND_LABELS[r.kind] || r.kind || "";
+  tdKind.appendChild(kindSpan);
+  tr.appendChild(tdKind);
+
+  const tdUser = document.createElement("td");
+  tdUser.className = "col-user";
+  tdUser.textContent = r.source_user || "";
+  tr.appendChild(tdUser);
+
+  const tdTs = document.createElement("td");
+  tdTs.className = "col-ts";
+  tdTs.textContent = formatTs(r.ts);
+  tr.appendChild(tdTs);
+
+  const tdActions = document.createElement("td");
+  tdActions.className = "col-actions";
+  const editBtn = document.createElement("button");
+  editBtn.className = "btn-sm edit-btn";
+  editBtn.textContent = "编辑";
+  editBtn.addEventListener("click", () => openEditModal(r.id, r.content || ""));
+  const delBtn = document.createElement("button");
+  delBtn.className = "btn-sm del-btn";
+  delBtn.textContent = "删除";
+  delBtn.addEventListener("click", () => {
+    if (confirm(`确定删除记忆 #${r.id}？此操作不可恢复。`)) {
+      deleteMemory(r.id);
+    }
+  });
+  tdActions.appendChild(editBtn);
+  tdActions.appendChild(delBtn);
+  tr.appendChild(tdActions);
+
+  return tr;
+}
+
+function renderMemoryTable(rows) {
+  const tbody = $("memory-tbody");
+  if (!rows.length) {
+    showMemoryHint("暂无记忆");
+    return;
+  }
+  tbody.replaceChildren(...rows.map(buildMemoryRow));
+}
+
+async function searchMemory(forcedQuery) {
+  const query = (forcedQuery != null ? forcedQuery : $("memory-search-input").value).trim();
+  if (!query) { loadMemory(); return; }
+  _currentQuery = query;
+  showMemoryHint("搜索中…");
+  setStatus($("status-memory-mgmt"), "", "");
+  try {
+    const data = await jsonFetch("/memory/search", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query, top_k: 20, threshold: 0.3 }),
+    });
+    renderMemoryTable(data || []);
+    setStatus($("status-memory-mgmt"), `搜索 "${query}"：${(data || []).length} 条结果`, "ok");
+  } catch (e) {
+    setStatus($("status-memory-mgmt"), `搜索失败：${e.message}`, "err");
+    showMemoryHint("搜索失败");
+  }
+}
+
+// ---- 编辑/新增弹窗 ----
+// _editingId === null 表示新增；否则为目标记忆的 id
+
+let _editingId = null;
+
+function openEditModal(id, content) {
+  _editingId = id;
+  const title = $("modal-title");
+  if (title) title.textContent = "编辑记忆";
+  $("modal-editor").value = content || "";
+  $("modal-overlay").hidden = false;
+  setStatus($("status-modal"), "", "");
+  setTimeout(() => $("modal-editor").focus(), 0);
+}
+
+function openAddModal() {
+  _editingId = null;
+  const title = $("modal-title");
+  if (title) title.textContent = "新增记忆";
+  $("modal-editor").value = "";
+  $("modal-overlay").hidden = false;
+  setStatus($("status-modal"), "", "");
+  setTimeout(() => $("modal-editor").focus(), 0);
+}
+
+function closeEditModal() {
+  $("modal-overlay").hidden = true;
+  _editingId = null;
+}
+
+async function saveMemoryEdit() {
+  const content = $("modal-editor").value.trim();
+  if (!content) {
+    setStatus($("status-modal"), "内容不能为空", "err");
+    return;
+  }
+  const btn = $("btn-modal-save");
+  const unlock = lockBtn(btn);
+  setStatus($("status-modal"), "保存中…", "");
+  try {
+    if (_editingId == null) {
+      await jsonFetch("/memory/store", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content, kind: "manual" }),
+      });
+    } else {
+      await jsonFetch(`/memory/${_editingId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content }),
+      });
+    }
+    closeEditModal();
+    refreshMemoryView();
+  } catch (e) {
+    setStatus($("status-modal"), `保存失败：${e.message}`, "err");
+  } finally {
+    unlock();
+  }
+}
+
+async function deleteMemory(id) {
+  setStatus($("status-memory-mgmt"), "删除中…", "");
+  try {
+    await jsonFetch(`/memory/${id}`, { method: "DELETE" });
+    refreshMemoryView();
+  } catch (e) {
+    setStatus($("status-memory-mgmt"), `删除失败：${e.message}`, "err");
+  }
+}
+
+$("btn-reload-memory").addEventListener("click", refreshMemoryView);
+$("btn-add-memory").addEventListener("click", openAddModal);
+$("btn-search-memory").addEventListener("click", () => searchMemory());
+$("memory-search-input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") searchMemory();
+});
+$("btn-modal-cancel").addEventListener("click", closeEditModal);
+$("btn-modal-save").addEventListener("click", saveMemoryEdit);
+// 点击遮罩关闭
+$("modal-overlay").addEventListener("click", (e) => {
+  if (e.target === $("modal-overlay")) closeEditModal();
+});
+// Escape 关闭，Ctrl/Cmd+Enter 提交
+document.addEventListener("keydown", (e) => {
+  if ($("modal-overlay").hidden) return;
+  if (e.key === "Escape") closeEditModal();
+  else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") saveMemoryEdit();
+});
 
 // ====================================================================
 // 启动：仅加载默认 tab（live）

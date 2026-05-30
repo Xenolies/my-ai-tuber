@@ -145,6 +145,12 @@ class MilvusMemory(BaseMemory):
             except Exception as e:
                 logger.debug("[memory] 跳过维度检查: %s", e)
 
+        # 新版 pymilvus 默认 collection 是 released 状态，search/query 前必须 load
+        try:
+            client.load_collection(collection_name=self._collection)
+        except Exception as e:
+            logger.warning("[memory] load_collection 失败: %s", e)
+
         self._client = client
         logger.info("[memory] MilvusMemory 就绪 db=%s collection=%s",
                     self._db_path, self._collection)
@@ -246,6 +252,7 @@ class MilvusMemory(BaseMemory):
                 res = self._client.search(
                     collection_name=self._collection,
                     data=[vec.tolist()],
+                    anns_field="embedding",
                     limit=int(top_k),
                     output_fields=["content", "kind", "ts", "source_user"],
                 )
@@ -342,6 +349,75 @@ class MilvusMemory(BaseMemory):
             kind or "*", deleted, (time.perf_counter() - t0) * 1000,
         )
         return deleted
+
+    def update(self, memory_id: str, content: str) -> bool:
+        """更新单条记忆的文本 + 重新向量化。"""
+        if self._client is None or not memory_id or not content.strip():
+            return False
+        content = content.strip()
+        if len(content) > self._max_content_chars:
+            content = content[: self._max_content_chars]
+        t0 = time.perf_counter()
+        try:
+            vec = self._embedder.encode([content])[0]
+        except Exception as e:
+            logger.warning("[memory] update 向量化失败: %s", e)
+            return False
+        try:
+            int_id = int(memory_id)
+        except ValueError:
+            return False
+        with self._lock:
+            try:
+                rows = self._client.get(
+                    collection_name=self._collection,
+                    ids=[int_id],
+                    output_fields=["kind", "ts", "source_user"],
+                )
+                if not rows:
+                    logger.info("[memory] update 目标不存在 id=%s", memory_id)
+                    return False
+                row = rows[0]
+                new_row = {
+                    "id": int_id,
+                    "content": content,
+                    "kind": row.get("kind", "manual"),
+                    "ts": int(row.get("ts", time.time())),
+                    "source_user": str(row.get("source_user", ""))[:64],
+                    "embedding": vec.tolist(),
+                }
+                self._client.upsert(collection_name=self._collection, data=[new_row])
+            except Exception as e:
+                logger.warning("[memory] update 失败: %s", e)
+                return False
+        logger.info("[memory] update ok id=%s %.1fms",
+                    memory_id, (time.perf_counter() - t0) * 1000)
+        return True
+
+    def delete(self, memory_id: str) -> bool:
+        """删除单条记忆。"""
+        if self._client is None or not memory_id:
+            return False
+        t0 = time.perf_counter()
+        try:
+            int_id = int(memory_id)
+        except ValueError:
+            return False
+        with self._lock:
+            try:
+                res = self._client.delete(
+                    collection_name=self._collection,
+                    filter=f"id == {int_id}",
+                )
+            except Exception as e:
+                logger.warning("[memory] delete 失败: %s", e)
+                return False
+        deleted = 0
+        if isinstance(res, dict):
+            deleted = int(res.get("delete_count", 0) or len(res.get("ids", []) or []))
+        logger.info("[memory] delete ok id=%s deleted=%d %.1fms",
+                    memory_id, deleted, (time.perf_counter() - t0) * 1000)
+        return deleted > 0
 
     def status(self) -> dict[str, Any]:
         return {

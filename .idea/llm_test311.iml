@@ -38,6 +38,9 @@
       <excludeFolder url="file://$MODULE_DIR$/models/embedder/._____temp" />
       <excludeFolder url="file://$MODULE_DIR$/models/embedder/.lock" />
       <excludeFolder url="file://$MODULE_DIR$/models/embedder/BAAI" />
+      <excludeFolder url="file://$MODULE_DIR$/models/summarizer/._____temp" />
+      <excludeFolder url="file://$MODULE_DIR$/models/summarizer/.lock" />
+      <excludeFolder url="file://$MODULE_DIR$/models/summarizer/Qwen" />
     </content>
     <orderEntry type="inheritedJdk" />
     <orderEntry type="sourceFolder" forTests="false" />

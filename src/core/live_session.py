@@ -20,6 +20,7 @@ from __future__ import annotations
 import itertools
 import logging
 import random
+import re
 import threading
 import time
 from collections import deque
@@ -31,6 +32,13 @@ from .permission import Role
 from .plugin_manager import PluginManager
 
 logger = logging.getLogger(__name__)
+
+# 匹配用户显式要求记忆的指令（记住 / 记下 / 别忘了 等）
+_MEMORY_CMD_RE = re.compile(
+    r"记(?:住|一下|下来|着|好了|牢|得|了)"
+    r"|别忘了|不要忘|帮我记|帮忙记|给[你我]记"
+    r"|记到.*记忆|存到.*记忆|写进.*记忆"
+)
 
 # 输入源类型：语音识别（ASR）或直播弹幕
 Source = Literal["asr", "danmaku"]
@@ -472,6 +480,13 @@ class LiveSession:
         # 5) 长期记忆：写入 + 刷新召回缓存。
         # 所有动作都走后台线程，主路径不阻塞；插件没注册时方法自身会 no-op。
         self._emit_memory_store_turn(item, prompt, clean_text)
+        # 用户明确要求记忆时，额外存一条 manual 记录（不经 summarizer 过滤）
+        if self._is_explicit_memory_cmd(prompt):
+            self._emit_memory_store_manual(
+                content=f"用户要求记住: {prompt}\n回复: {clean_text}",
+                user=item.get("user") or "",
+            )
+            logger.info("[live] 检测到显式记忆指令，已写入 manual 记录")
         if self._memory_auto_pick_enabled:
             self._emit_memory_auto_pick(prompt, clean_text)
         if self._memory_refresh_on_turn:
@@ -549,6 +564,11 @@ class LiveSession:
             logger.warning("[live] /forget_all 失败: %s", e)
 
     # ---- 长期记忆 hooks ----
+
+    @staticmethod
+    def _is_explicit_memory_cmd(text: str) -> bool:
+        """检测用户是否明确要求记忆（如"记住 X""别忘了 Y"）。"""
+        return bool(_MEMORY_CMD_RE.search(text))
 
     def _memory_plugin_name(self) -> str | None:
         if not self._memory_enabled:
@@ -854,6 +874,10 @@ class LiveSession:
 
         同步阻塞到播放结束，与 worker 单线程配合实现串行：
         即使弹幕高峰也不会出现叠音（旧句没说完新句已经响）。
+
+        外放场景下扬声器声音会被麦克风录回去导致 ASR 把自己说的话又识别一遍；
+        播放期间临时把 ASR 静音（`pause`/`resume`），结尾再多 sleep 一小段
+        让扬声器尾音衰减完再恢复采集。
         """
         if not audio:
             return
@@ -874,12 +898,27 @@ class LiveSession:
             return
         # 首次播放时把可能多匹配的字符串解析为具体索引（解析后下次 isinstance 检查直接 return）
         self._resolve_output_device(sd)
+        asr_name = _first_of(self._pm, "asr")
+        asr_plugin = self._pm.get(asr_name) if asr_name else None
         with self._play_lock:
+            if asr_plugin is not None:
+                try:
+                    asr_plugin.pause()
+                except Exception as e:
+                    logger.debug("ASR pause 失败（忽略）: %s", e)
             try:
                 sd.play(data, sr, device=self._audio_output_device)
                 sd.wait()
             except Exception as e:
                 logger.warning("音频播放失败 (device=%r): %s", self._audio_output_device, e)
+            finally:
+                if asr_plugin is not None:
+                    # 尾音衰减余量：避免扬声器残响被立刻识别成"半句"
+                    time.sleep(0.2)
+                    try:
+                        asr_plugin.resume()
+                    except Exception as e:
+                        logger.debug("ASR resume 失败（忽略）: %s", e)
 
     # ---- 自言自语触发器 ----
 

@@ -1,7 +1,7 @@
 /* eslint-disable */
 // 铃可 Live2D · 前端入口
-// 流程：fetch('/chat/stream') → 边收 emotion/text 事件 → 拿到 done.clean_text → fetch('/tts') → 播放 mp3
-// 当前阶段：emotion 仅作 UI 切换；尚未驱动 Live2D motion / 参数。
+// 流程：fetch('/chat/stream-tts') → 边收 emotion/text/audio 事件 → 实时播放语音 + 字幕
+// 回退方案：fetch('/chat/stream') → 拿到 done.clean_text → fetch('/tts') → 播放 mp3
 
 const MODEL_URL = "/live2d-assets/aya/aya.model3.json";
 
@@ -282,6 +282,13 @@ async function synthesize(text) {
   return await resp.blob();
 }
 
+function base64ToBlob(b64, mimeType) {
+  const bin = atob(b64);
+  const buf = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+  return new Blob([buf], { type: mimeType || "audio/wav" });
+}
+
 function playAudio(blob) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(blob);
@@ -335,6 +342,48 @@ function playAudio(blob) {
   });
 }
 
+async function chatStreamTTS(message) {
+  const resp = await fetch("/chat/stream-tts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ message, history: historyForServer() }),
+  });
+  if (!resp.ok) throw new Error(`/chat/stream-tts HTTP ${resp.status}`);
+
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let done = null;
+  let audioQueue = Promise.resolve();
+
+  while (true) {
+    const { value, done: streamDone } = await reader.read();
+    if (streamDone) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    let idx;
+    while ((idx = buffer.indexOf("\n\n")) !== -1) {
+      const event = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 2);
+      if (!event.startsWith("data:")) continue;
+      const payload = JSON.parse(event.slice(5).trim());
+      if (payload.type === "emotion") {
+        setEmotion(payload.tag);
+      } else if (payload.type === "text") {
+        appendSubtitle(payload.delta);
+      } else if (payload.type === "audio") {
+        const blob = base64ToBlob(payload.data);
+        audioQueue = audioQueue.then(() => playAudio(blob));
+      } else if (payload.type === "done") {
+        done = payload;
+      }
+    }
+  }
+  // 等待所有音频播放完毕
+  await audioQueue;
+  return done;
+}
+
 async function handleSend() {
   const text = msg.value.trim();
   if (!text) return;
@@ -344,12 +393,10 @@ async function handleSend() {
   resetSubtitle();
   emotionEl.textContent = "…";
   try {
-    const done = await chatStream(text);
+    const done = await chatStreamTTS(text);
     if (!done) throw new Error("流式响应缺少 done 事件");
     pushHistory("user", text);
     pushHistory("assistant", done.clean_text || "");
-    const blob = await synthesize(done.clean_text);
-    await playAudio(blob);
   } catch (e) {
     console.error(e);
     subtitle.textContent += `\n[出错] ${e.message}`;

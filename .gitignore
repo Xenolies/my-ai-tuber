@@ -75,3 +75,6 @@ output/
 /models/embedder/.lock/
 /models/embedder/BAAI/
 /data/memory.db/
+/models/summarizer/.lock/
+/models/summarizer/._____temp/
+/models/summarizer/Qwen/

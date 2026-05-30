@@ -250,6 +250,16 @@ class WhisperASR(BaseASR):
                     frame = audio_q.get(timeout=0.5)
                 except queue.Empty:
                     continue
+                # 静音期间（TTS 正在播放）直接丢帧并复位状态机，避免：
+                #   1) 把扬声器回声拼进 speech_buf
+                #   2) TTS 结束瞬间 buf 里残留半句被 flush 出去
+                if self._muted.is_set():
+                    if speech_buf:
+                        speech_buf.clear()
+                    silence_run_ms = 0
+                    speech_run_ms = 0
+                    in_speech = False
+                    continue
                 if len(frame) < FRAME_BYTES:
                     continue
                 # 多帧拼一起时按 FRAME_BYTES 切；webrtcvad 严格要求帧长

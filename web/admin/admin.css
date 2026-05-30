@@ -339,3 +339,135 @@ main {
   color: #555;
   font-weight: 500;
 }
+
+/* ---------- 记忆管理 ---------- */
+.memory-search {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.memory-search input {
+  flex: 1;
+  padding: 10px 12px;
+  border: 1px solid #d8d8e0;
+  border-radius: 8px;
+  font-size: 14px;
+  outline: none;
+}
+.memory-search input:focus { border-color: #c44d8b; }
+
+.memory-table-wrap {
+  background: white;
+  border: 1px solid #ececf2;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.memory-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.memory-table thead {
+  background: #fafafd;
+}
+.memory-table th {
+  text-align: left;
+  padding: 10px 14px;
+  font-weight: 600;
+  color: #888;
+  font-size: 12px;
+  white-space: nowrap;
+  border-bottom: 1px solid #ececf2;
+}
+.memory-table td {
+  padding: 10px 14px;
+  border-bottom: 1px solid #f0f0f5;
+  vertical-align: top;
+}
+.memory-table tr:last-child td { border-bottom: none; }
+.memory-table .hint {
+  text-align: center;
+  color: #999;
+  font-style: italic;
+  padding: 24px;
+}
+
+.col-id { width: 60px; }
+.col-content { min-width: 200px; word-break: break-all; }
+.col-kind { width: 80px; }
+.col-user { width: 80px; }
+.col-ts { width: 100px; white-space: nowrap; }
+.col-actions { width: 90px; }
+
+.memory-table .kind-tag {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-weight: 500;
+}
+.kind-tag.turn { background: #e8f5e9; color: #2e7d32; }
+.kind-tag.manual { background: #fff3e0; color: #e65100; }
+.kind-tag.auto_pick { background: #e3f2fd; color: #1565c0; }
+
+.memory-table .mem-content {
+  max-height: 80px;
+  overflow-y: auto;
+  line-height: 1.5;
+}
+.memory-table .btn-sm {
+  border: none;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  cursor: pointer;
+  font-weight: 500;
+  margin-right: 4px;
+  transition: opacity 0.15s, background 0.15s;
+}
+.memory-table .btn-sm.edit-btn { background: #e3f2fd; color: #1976d2; }
+.memory-table .btn-sm.edit-btn:hover { background: #bbdefb; }
+.memory-table .btn-sm.del-btn { background: #ffebee; color: #c62828; }
+.memory-table .btn-sm.del-btn:hover { background: #ffcdd2; }
+
+/* modal */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+}
+.modal-overlay[hidden] { display: none; }
+.modal {
+  background: white;
+  border-radius: 14px;
+  padding: 24px;
+  width: 540px;
+  max-width: 90vw;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.15);
+}
+.modal h3 {
+  margin: 0 0 14px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.modal textarea {
+  width: 100%;
+  padding: 12px;
+  border: 1px solid #d8d8e0;
+  border-radius: 8px;
+  font-size: 14px;
+  line-height: 1.6;
+  outline: none;
+  resize: vertical;
+  font-family: inherit;
+}
+.modal textarea:focus { border-color: #c44d8b; }
+.modal-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 14px;
+}

@@ -17,6 +17,7 @@
     <button class="tab" data-tab="plugins">插件</button>
     <button class="tab" data-tab="llm">LLM 配置</button>
     <button class="tab" data-tab="persona">人设配置</button>
+    <button class="tab" data-tab="memory">记忆管理</button>
   </nav>
 
   <main>
@@ -291,6 +292,56 @@
       <p class="hint">直接编辑 JSON。结构包含 identity / language_style / output_format / behavior_patterns / knowledge_domains。</p>
       <textarea id="persona-editor" spellcheck="false" placeholder="{...}"></textarea>
       <p class="status" id="status-persona"></p>
+    </section>
+
+    <!-- ========== 记忆管理 ========== -->
+    <section id="panel-memory" class="panel">
+      <div class="panel-head">
+        <h2>记忆管理</h2>
+        <div class="actions">
+          <button class="btn ghost" id="btn-reload-memory">刷新</button>
+          <button class="btn primary" id="btn-add-memory">新增</button>
+        </div>
+      </div>
+
+      <!-- 搜索 -->
+      <div class="memory-search">
+        <input id="memory-search-input" type="text" placeholder="搜索记忆（语义检索）…" />
+        <button class="btn ghost" id="btn-search-memory">搜索</button>
+      </div>
+      <p class="status" id="status-memory-mgmt"></p>
+
+      <!-- 记忆列表 -->
+      <div class="memory-table-wrap">
+        <table class="memory-table" id="memory-table">
+          <thead>
+            <tr>
+              <th class="col-id">ID</th>
+              <th class="col-content">内容</th>
+              <th class="col-kind">类型</th>
+              <th class="col-user">来源</th>
+              <th class="col-ts">时间</th>
+              <th class="col-actions">操作</th>
+            </tr>
+          </thead>
+          <tbody id="memory-tbody">
+            <tr><td colspan="6" class="hint">加载中…</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- 编辑弹窗（隐藏） -->
+      <div class="modal-overlay" id="modal-overlay" hidden>
+        <div class="modal">
+          <h3 id="modal-title">编辑记忆</h3>
+          <textarea id="modal-editor" rows="4" placeholder="记忆内容…"></textarea>
+          <p class="status" id="status-modal"></p>
+          <div class="modal-actions">
+            <button class="btn ghost" id="btn-modal-cancel">取消</button>
+            <button class="btn primary" id="btn-modal-save">保存</button>
+          </div>
+        </div>
+      </div>
     </section>
   </main>
 

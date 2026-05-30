@@ -6,11 +6,16 @@ edge-tts 是基于 Edge 浏览器朗读功能的免费 TTS 库，免 API key、�
 from __future__ import annotations
 
 import asyncio
+import queue
 from concurrent.futures import ThreadPoolExecutor
+from typing import Iterator
 
 import edge_tts
 
-from .base import BaseTTS
+from .base import BaseTTS, split_sentences
+
+# 流式合成 worker 线程拿不到东西可以退出的哨兵
+_END = object()
 
 
 class EdgeTTS(BaseTTS):

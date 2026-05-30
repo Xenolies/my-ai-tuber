@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import threading
 from abc import abstractmethod
 from typing import Callable
 
@@ -29,6 +30,7 @@ class BaseASR(BasePlugin):
     def __init__(self, name: str | None = None) -> None:
         super().__init__(name)
         self._callback: ASRCallback | None = None
+        self._muted = threading.Event()
 
     @abstractmethod
     def transcribe(self, audio: bytes, **kwargs) -> str:
@@ -46,9 +48,25 @@ class BaseASR(BasePlugin):
     def stop(self) -> None:
         """停止监听。默认 no-op；子类按需覆写。"""
         return
+    def pause(self) -> None:
+        """临时静音：监听线程继续跑，但识别结果不再 _emit；
+        子类应在采集环节判断 ``is_muted()`` 主动丢帧，避免 TTS 回声被拼成一句。"""
+        self._muted.set()
+
+    def resume(self) -> None:
+        """解除静音。"""
+        self._muted.clear()
+
+    def is_muted(self) -> bool:
+        return self._muted.is_set()
 
     def _emit(self, text: str) -> None:
-        """识别出一句话时由子类调用，把文本推给回调；无回调或空文本时静默丢弃。"""
+        """识别出一句话时由子类调用，把文本推给回调；无回调或空文本时静默丢弃。
+
+        静音状态下也丢弃——作为子类主动丢帧之外的兜底防线。
+        """
+        if self._muted.is_set():
+            return
         cb = self._callback
         if cb is None or not text:
             return
