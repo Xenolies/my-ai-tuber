@@ -78,3 +78,4 @@ output/
 /models/summarizer/.lock/
 /models/summarizer/._____temp/
 /models/summarizer/Qwen/
+/models/tts/Qwen3-TTS-12Hz-1.7B-Base/

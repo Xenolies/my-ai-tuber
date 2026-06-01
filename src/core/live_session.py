@@ -85,6 +85,9 @@ class LiveSession:
         memory_auto_pick_enabled: bool = False,
     ) -> None:
         self._pm = pm
+        # 延迟导入避免循环依赖（live_session → motion_generator → core）
+        from ..plugins.vts.motion_generator import MotionGenerator as MG
+        self._motion_gen = MG(pm)
         self._system_prompt = system_prompt
         # sounddevice 设备选择：字符串子串匹配 / 索引 / None=系统默认
         # 纯数字字符串归一化为 int：sounddevice 对 str 按设备名子串匹配，对 int 按索引；
@@ -467,8 +470,12 @@ class LiveSession:
         }
 
         # 4) 表情 + 音频；表情先触发再播音频，让画面与声音几乎同步
-        logger.info("[live] VTS 表情触发")
-        self._trigger_vts_expression(marks)
+        logger.info("[live] VTS 动作触发")
+        self._trigger_vts_motion(
+            text=clean_text,
+            context=f"用户: {prompt}\n回复: {clean_text}",
+            marks=marks,
+        )
         logger.info("[live] TTS 合成开始")
         audio = self._synthesize(clean_text)
         logger.info("[live] TTS 合成 %s 字节", len(audio) if audio else 0)
@@ -747,19 +754,43 @@ class LiveSession:
             return ""
         return "\n".join(lines)
 
-    def _trigger_vts_expression(self, marks: list[dict]) -> None:
-        """根据情绪标签第一项触发 VTS 动作（hotkey 优先，表情文件 fallback）。
+    def _trigger_vts_motion(
+        self,
+        text: str = "",
+        context: str = "",
+        marks: list[dict] | None = None,
+    ) -> None:
+        """触发 VTS 动作：优先动态 LLM 生成参数，fallback 到静态表情映射。
 
-        只看第一个 tag 是有意为之：一句话里通常只有一种主导情绪，
-        频繁切表情会闪。配置见 ``config/vts_expression_map.yaml``：
-          - ``hotkeys.{tag}`` 命中 → 发送 ``vts.hotkey.trigger``（推荐路径）
-          - 否则 ``mappings.{tag}`` 命中 → 发送 ``vts.expression.activate``（兼容旧配置）
-          - 两者都缺 → 跳过
+        策略：
+        1. 若提供了 text + context，调用 MotionGenerator 动态生成 Live2D 参数并注入 VTS。
+           这是主要路径——参数组合更丰富、更贴合上下文。
+        2. 若动态生成失败或无 text，回退到静态映射（hotkey > expression file）。
+           兼容旧配置，确保即使 LLM 暂时不可用也能有基本表情。
         """
-        if not marks:
-            return
         vts_name = _first_of(self._pm, "vts")
         if vts_name is None:
+            return
+
+        # 路径 1：动态 LLM 动作生成（优先）
+        if text and text.strip():
+            try:
+                frames = self._motion_gen.generate(
+                    text=text,
+                    context=context,
+                    duration_ms=max(1500, len(text) * 100),
+                )
+                if frames:
+                    self._motion_gen.inject_to_vts(frames)
+                    logger.info("[live] VTS 动态动作已注入 params=%d",
+                                len(frames[0].parameters))
+                    return
+            except Exception as e:
+                logger.warning("[live] 动态动作生成失败，回退静态映射: %s", e)
+
+        # 路径 2：静态表情映射（fallback）
+        marks = marks or []
+        if not marks:
             return
         try:
             from src.plugins.vts.expression_mapper import (
@@ -993,7 +1024,11 @@ class LiveSession:
             "emotions": marks,
         }
 
-        self._trigger_vts_expression(marks)
+        self._trigger_vts_motion(
+            text=clean_text,
+            context=f"自言自语\n回复: {clean_text}",
+            marks=marks,
+        )
         audio = self._synthesize(clean_text)
         self._play_audio(audio)
         logger.info("[live] 自言自语播放完成 %d 字", len(clean_text))
