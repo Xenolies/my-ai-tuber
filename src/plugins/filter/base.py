@@ -4,10 +4,14 @@ filter 用于对 LLM 文本做后处理，目前主用例是从文本中提取 `
 """
 from __future__ import annotations
 
+import logging
+
 from abc import abstractmethod
 from typing import Any
 
 from ...core import BasePlugin, Message
+
+logger = logging.getLogger(__name__)
 
 
 class BaseFilter(BasePlugin):
@@ -24,6 +28,7 @@ class BaseFilter(BasePlugin):
         ...
 
     def handle(self, msg: Message) -> Message:
+        logger.debug("Filter handle %s", msg.type)
         if msg.type != "filter.process":
             raise ValueError(f"{self.name} 不支持消息类型: {msg.type}")
         result = self.process(msg.payload, **(msg.meta.get("kwargs") or {}))

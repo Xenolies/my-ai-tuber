@@ -10,6 +10,8 @@ from datetime import datetime
 from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
 
+logger = logging.getLogger(__name__)
+
 _DONE = False
 
 

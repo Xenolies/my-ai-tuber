@@ -5,10 +5,14 @@
 """
 from __future__ import annotations
 
+import logging
+
 from abc import abstractmethod
 from typing import Any
 
 from ...core import BasePlugin, Message
+
+logger = logging.getLogger(__name__)
 
 
 class BaseMonologue(BasePlugin):
@@ -24,6 +28,7 @@ class BaseMonologue(BasePlugin):
         ...
 
     def handle(self, msg: Message) -> Message:
+        logger.debug("Monologue handle %s", msg.type)
         if msg.type != "monologue.generate":
             raise ValueError(f"{self.name} 不支持消息类型: {msg.type}")
         history = msg.payload or []

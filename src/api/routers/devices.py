@@ -6,11 +6,15 @@ WASAPI；非 Windows 平台不做过滤。
 """
 from __future__ import annotations
 
+import logging
+
 import asyncio
 import sys
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/devices", tags=["设备"])
 
@@ -51,6 +55,7 @@ def _query_audio_devices() -> dict[str, Any]:
 @router.get("/audio")
 async def list_audio_devices():
     """返回本地麦克风（inputs）与音响（outputs）列表。"""
+    logger.info("GET /devices/audio")
     try:
         return await asyncio.to_thread(_query_audio_devices)
     except ImportError as e:

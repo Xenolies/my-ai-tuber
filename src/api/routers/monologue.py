@@ -1,6 +1,8 @@
 """/monologue 路由：自言自语生成（LLM + filter + 可选 TTS）。"""
 from __future__ import annotations
 
+import logging
+
 import asyncio
 import base64
 
@@ -9,6 +11,8 @@ from pydantic import BaseModel
 
 from src.core import Message
 from ..deps import get_live, get_pm, safe_first
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["自言自语"])
 
@@ -44,6 +48,7 @@ class MonologueStartRequest(BaseModel):
 
 @router.post("/monologue", response_model=MonologueResponse)
 async def monologue(req: MonologueRequest):
+    logger.info("POST /monologue with_audio=%s", req.with_audio)
     """生成一句自言自语（单次调用，与后台守望线程独立）。
 
     monologue 插件内部会自己调 LLM + filter，所以这里只 dispatch 一次；
@@ -93,6 +98,7 @@ async def monologue(req: MonologueRequest):
 
 @router.post("/monologue/start")
 async def monologue_start(req: MonologueStartRequest | None = None):
+    logger.info("POST /monologue/start")
     """启动自言自语后台守望线程；已运行时直接返回当前状态。"""
     live = get_live()
     payload = (req or MonologueStartRequest()).model_dump(exclude_none=True)
@@ -106,6 +112,7 @@ async def monologue_start(req: MonologueStartRequest | None = None):
 
 @router.post("/monologue/stop")
 async def monologue_stop():
+    logger.info("POST /monologue/stop")
     """停止自言自语后台守望线程；未运行时返回当前状态（幂等）。"""
     live = get_live()
     return await asyncio.to_thread(live.stop_monologue)

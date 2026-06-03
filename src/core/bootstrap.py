@@ -10,8 +10,12 @@ CLI 入口（``src/main.py``）和 FastAPI lifespan（``src/api/deps.py``）都�
 """
 from __future__ import annotations
 
+import logging
+
 from .persona import build_system_prompt
 from .plugin_manager import PluginManager
+
+logger = logging.getLogger(__name__)
 
 
 def inject_prompt_and_tags(plugin_cfg: dict, persona: dict) -> str:
@@ -44,7 +48,9 @@ def build_plugin_manager(plugin_cfg: dict, persona: dict) -> tuple[PluginManager
 
     返回 ``(pm, system_prompt)``——后者供 LiveSession 等上层复用，避免再渲一次。
     """
+    logger.info("开始装配插件管理器，kinds=%s", list(plugin_cfg.keys()))
     system_prompt = inject_prompt_and_tags(plugin_cfg, persona)
     pm = PluginManager()
     pm.register_from_config(plugin_cfg)
+    logger.info("插件管理器装配完成，已注册: %s", pm.list())
     return pm, system_prompt

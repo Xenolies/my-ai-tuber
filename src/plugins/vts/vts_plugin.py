@@ -11,6 +11,8 @@ VTS 协议：WebSocket（默认 ws://127.0.0.1:8001），所有请求都是 JSON
 """
 from __future__ import annotations
 
+import logging
+
 import asyncio
 import json
 import queue
@@ -22,6 +24,8 @@ import websockets
 from websockets.asyncio.client import ClientConnection
 
 from .base import BaseVTS
+
+logger = logging.getLogger(__name__)
 
 # 认证 token 持久化路径；首次授权后保存，之后免重新点确认。
 # 写到项目根 config/ 而不是源码目录——只读安装/打包场景源码目录可能不可写。
@@ -53,7 +57,7 @@ class VTSPlugin(BaseVTS):
         host: str = "127.0.0.1",
         port: int = 8001,
         plugin_name: str = "llm-test311",
-        plugin_developer: str = "Xenolies",
+        plugin_developer: str = "Xenovox",
         poll_interval: float = 0.05,
         name: str | None = None,
     ) -> None:
@@ -85,12 +89,16 @@ class VTSPlugin(BaseVTS):
     # ---- 生命周期 ----
 
     def on_register(self) -> None:
+        logger.info("VTS 连接 %s:%s", self._host, self._port)
         # 注册时即拉起后台线程；连接失败会自动重连，不阻塞主流程
         self._running = True
         self._thread = threading.Thread(target=self._run_loop, daemon=True, name="vts-ws")
         self._thread.start()
 
     def on_unregister(self) -> None:
+        logger.info("VTS 断开连接")
+        # 先停掉基类的表情自动解除 timer，避免回调撞到关闭中的连接
+        super().on_unregister()
         self._running = False
         self._connected.clear()
         # 唤醒所有等待命令结果的线程，避免进程退出时挂死

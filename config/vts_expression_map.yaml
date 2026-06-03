@@ -21,9 +21,9 @@ mappings:
   害羞: "23.exp3.json"      # 脸红
   撒娇: "23.exp3.json"      # 脸红
   疑惑: "18.exp3.json"      # 问号
-  惊讶: "20.exp3.json"      # 星星眼
-  关心: "20.exp3.json"      # 星星眼
-  安慰: "23.exp3.json"      # 脸红
+  惊讶: "26.exp3.json"      # 白眼
+  关心: "23.exp3.json"      # 星星眼
+  #安慰: "23.exp3.json"      # 脸红
   平静: null                # 清除表情
   晕: "24.exp3.json"
   流汗: "25.exp3.json"

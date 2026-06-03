@@ -4,12 +4,16 @@ LiveSession 实例在 lifespan 已构造好（未启动）；这里只是薄薄�
 """
 from __future__ import annotations
 
+import logging
+
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from ..deps import get_live
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/live", tags=["直播"])
 
@@ -21,6 +25,7 @@ class StartRequest(BaseModel):
 
 @router.post("/start")
 def start(req: StartRequest):
+    logger.info("POST /live/start source=%s", req.source)
     try:
         return get_live().start(req.source)
     except RuntimeError as e:
@@ -30,6 +35,7 @@ def start(req: StartRequest):
 
 @router.post("/stop")
 def stop():
+    logger.info("POST /live/stop")
     return get_live().stop()
 
 

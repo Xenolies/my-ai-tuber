@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+import logging
+
 import asyncio
 
 from fastapi import APIRouter, HTTPException
@@ -12,6 +14,8 @@ from pydantic import BaseModel
 
 from src.core import Message
 from ..deps import get_pm, safe_first
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/memory", tags=["memory"])
 
@@ -51,6 +55,7 @@ class ClearResponse(BaseModel):
 
 @router.get("/recent", response_model=list[MemoryEntry])
 async def list_recent(limit: int = 20):
+    logger.debug("GET /memory/recent limit=%s", limit)
     """按时间倒序列出最近 N 条记忆，便于管理后台浏览。"""
     pm = get_pm()
     target = safe_first(pm, "memory")
@@ -66,6 +71,7 @@ async def list_recent(limit: int = 20):
 
 @router.post("/search", response_model=list[MemoryEntry])
 async def search(req: SearchRequest):
+    logger.info("POST /memory/search query=%.50s...", req.query)
     """向量相似度检索；用于排查"模型应该想起来这条但没想起来"的情况。"""
     pm = get_pm()
     target = safe_first(pm, "memory")
@@ -81,6 +87,7 @@ async def search(req: SearchRequest):
 
 @router.post("/store", response_model=StoreResponse)
 async def store(req: StoreRequest):
+    logger.info("POST /memory/store kind=%s", req.kind)
     """手动写入一条记忆。kind 不限于 manual，但默认 manual 表示运营手填。"""
     if not req.content.strip():
         raise HTTPException(status_code=400, detail="content 不能为空")
@@ -102,6 +109,7 @@ async def store(req: StoreRequest):
 
 @router.post("/clear", response_model=ClearResponse)
 async def clear(req: ClearRequest):
+    logger.info("POST /memory/clear kind=%s", req.kind)
     """删除全部或某一 kind 的记忆。慎用，不可恢复。"""
     pm = get_pm()
     target = safe_first(pm, "memory")
@@ -121,6 +129,7 @@ class UpdateRequest(BaseModel):
 
 @router.put("/{memory_id}")
 async def update_memory(memory_id: str, req: UpdateRequest):
+    logger.info("PUT /memory/%s", memory_id)
     """编辑单条记忆的文本内容。"""
     if not req.content.strip():
         raise HTTPException(status_code=400, detail="content 不能为空")
@@ -141,6 +150,7 @@ async def update_memory(memory_id: str, req: UpdateRequest):
 
 @router.delete("/{memory_id}")
 async def delete_memory(memory_id: str):
+    logger.info("DELETE /memory/%s", memory_id)
     """删除单条记忆。"""
     pm = get_pm()
     target = safe_first(pm, "memory")

@@ -63,6 +63,7 @@ class BilibiliDanmaku(BaseDanmaku):
         }
 
     def start(self) -> None:
+        logger.info("连接 B 站直播间: room_id=%s", self.room_id)
         """同步启动：创建子线程跑独立 loop；通过 ready event 等到连接建立或失败。
 
         如果连接阶段抛异常（房间号错、无网络），会从子线程通过 err_box 透传

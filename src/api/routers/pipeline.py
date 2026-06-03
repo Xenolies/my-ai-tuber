@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+import logging
+
 import asyncio
 import json
 from urllib.parse import quote
@@ -15,6 +17,8 @@ from pydantic import BaseModel
 
 from src.core import Message
 from ..deps import first_plugin_of, get_pm, safe_first
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["音频"])
 
@@ -68,6 +72,7 @@ def _audio_response(audio: bytes, marks: list[dict], filename: str) -> Response:
 
 @router.post("/pipeline")
 async def pipeline(file: UploadFile = File(...)):
+    logger.info("POST /pipeline")
     """端到端：上传音频 → ASR → LLM → filter → TTS。
 
     每步独立 try/except：失败时 500 错误明确指出在哪一步挂掉，
@@ -114,6 +119,7 @@ async def pipeline(file: UploadFile = File(...)):
 
 @router.post("/tts")
 async def tts(req: TTSRequest):
+    logger.info("POST /tts apply_filter=%s", req.apply_filter)
     """文本转语音。``apply_filter=False`` 用于已经清洗过的文本（比如 /chat/stream 的 done.clean_text）。"""
     pm = get_pm()
     if req.apply_filter:

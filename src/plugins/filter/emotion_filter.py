@@ -11,11 +11,15 @@ LLM 输出形如 ``[开心]今天天气真好[平静]，我们出去走走吧``�
 """
 from __future__ import annotations
 
+import logging
+
 import re
 from dataclasses import dataclass
 from typing import Any, Iterable
 
 from .base import BaseFilter
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -50,7 +54,7 @@ def _parse(text: str, allowed: set[str] | None) -> tuple[str, list[EmotionMark]]
 
     未通过 allowed 校验的方括号原样保留——避免把非情绪用途的方括号
     （如 ``[1]`` 引用、``[备注]``）误删掉。
-    连续相同 tag 只保留第一个（与 EmotionStreamer 行为一致，避免重复触发表情切换）。
+    连续相同 tag 只保留第一个（避免重复触发表情切换）。
     """
     parts: list[str] = []
     marks: list[EmotionMark] = []
@@ -59,15 +63,20 @@ def _parse(text: str, allowed: set[str] | None) -> tuple[str, list[EmotionMark]]
     last_tag: str | None = None
     for m in _TAG_RE.finditer(text):
         tag = m.group(1).strip()
-        if allowed is not None and tag not in allowed:
-            continue
-        # 标签前的纯文本进入 clean_text；标签自身不进
+        # 标签前的纯文本
         segment = text[i:m.start()]
         parts.append(segment)
         clean_len += len(segment)
-        if tag != last_tag:
-            marks.append(EmotionMark(tag=tag, offset=clean_len))
-            last_tag = tag
+        if allowed is None or tag in allowed:
+            # 合法情绪标签：从 clean_text 移除，记录位置
+            if tag != last_tag:
+                marks.append(EmotionMark(tag=tag, offset=clean_len))
+                last_tag = tag
+            # tag 本身不进 clean_text
+        else:
+            # 非法标签：原样保留方括号文本
+            parts.append(text[m.start():m.end()])
+            clean_len += m.end() - m.start()
         i = m.end()
     parts.append(text[i:])
     return "".join(parts), marks
@@ -162,6 +171,7 @@ class EmotionFilter(BaseFilter):
         return s
 
     def process(self, text: str, **kwargs) -> dict[str, Any]:
+        logger.debug("EmotionFilter process len=%s", len(text))
         clean_text, marks = _parse(text, self.allowed)
         return {
             "clean_text": clean_text,

@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import random
 import sys
 import threading
@@ -23,6 +24,8 @@ from queue import Empty, Queue
 import yaml
 
 from src.core import Message, PluginManager, build_plugin_manager, load_persona
+
+logger = logging.getLogger(__name__)
 
 CONFIG_PATH = Path(__file__).resolve().parent.parent / "config" / "config.yaml"
 OUTPUT_DIR = Path(__file__).resolve().parent.parent / "output"
@@ -60,6 +63,7 @@ def _run_tts_and_save(pm: PluginManager, text: str, out_path: Path) -> float:
 
 def run_once(pm: PluginManager, text: str, index: int, history: list[dict]) -> None:
     """单轮对话：流式 LLM → filter 增量 → 完整 filter → TTS 落盘 → 更新 history。"""
+    logger.info("CLI 第 %d 轮对话: %.50s...", index, text)
     t_start = time.perf_counter()
 
     llm_plugin = pm.get_by_kind("llm")[0]
@@ -211,6 +215,9 @@ def _input_thread(q: Queue) -> None:
 
 
 def main() -> None:
+    from .core.logging_setup import setup_logging
+    setup_logging()
+
     pm, config = build_manager_and_config()
     mono_cfg = config.get("Monologue", {}) or {}
     mono_enabled = bool(mono_cfg.get("enabled", True))
@@ -218,6 +225,7 @@ def main() -> None:
     jitter = float(mono_cfg.get("jitter_seconds", 10))
     history_size = int(mono_cfg.get("history_size", 3))
 
+    logger.info("CLI 启动: mono_enabled=%s idle=%.0fs jitter=%.0fs", mono_enabled, idle_seconds, jitter)
     print(f"[已注册插件] {pm.list()}")
     print("-" * 40)
     msg_idle = (
@@ -252,6 +260,7 @@ def main() -> None:
                 try:
                     run_monologue(pm, mono_index, history, history_size)
                 except Exception as e:
+                    logger.error("独白失败: %s", e, exc_info=True)
                     print(f"[错误] {type(e).__name__}: {e}")
                 print("-" * 40)
                 last_activity = time.monotonic()

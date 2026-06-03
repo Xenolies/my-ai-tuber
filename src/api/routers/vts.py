@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+import logging
+
 import asyncio
 import json
 
@@ -15,11 +17,14 @@ from fastapi.responses import StreamingResponse
 from src.core import Message
 from ..deps import first_plugin_of, get_pm
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(tags=["vts"])
 
 
 @router.get("/vts/stream")
 async def vts_stream():
+    logger.info("GET /vts/stream 已连接")
     """SSE 推送 VTube Studio 面部追踪参数（约 20fps）。"""
     pm = get_pm()
     vts_name = first_plugin_of(pm, "vts")
@@ -45,6 +50,7 @@ async def vts_stream():
 
 @router.get("/vts/hotkeys")
 async def vts_hotkeys():
+    logger.debug("GET /vts/hotkeys")
     """列出 VTS 当前模型可用的所有 hotkey，供用户填到 vts_expression_map.yaml。
 
     返回的 hotkeyID 可粘到 ``hotkeys.{tag}: "<id>"`` 段，由表情标签触发。

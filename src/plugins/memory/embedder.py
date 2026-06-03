@@ -116,3 +116,109 @@ class LocalEmbedder:
         if self._model is None:
             self.load()
         return self._model.encode(texts, normalize_embeddings=self._normalize)
+
+
+class RemoteEmbedder:
+    """远程 OpenAI 兼容 Embedding API 封装（DeepSeek / OpenAI / 等）。
+
+    与 ``LocalEmbedder`` 接口一致（``dim``、``load()``、``encode()``），
+    方便 ``MilvusMemory`` 在两种后端之间无感切换。
+    """
+
+    def __init__(
+        self,
+        api_base: str,
+        api_key: str,
+        model: str = "deepseek-chat",
+        timeout: float = 30.0,
+    ) -> None:
+        self._api_base = api_base.rstrip("/")
+        self._api_key = api_key
+        self._model = model
+        self._timeout = timeout
+        self._dim: int | None = None
+        self._ready = False
+
+    @property
+    def dim(self) -> int | None:
+        return self._dim
+
+    def load(self) -> None:
+        """调用一次 API 获取向量维度并验证连通性。"""
+        if self._ready:
+            return
+        import numpy as np
+        vec = self.encode(["test"])
+        self._dim = int(vec.shape[1])
+        self._ready = True
+        logger.info("[memory] RemoteEmbedder 就绪 model=%s dim=%d api=%s",
+                    self._model, self._dim, self._api_base)
+
+    def encode(self, texts: list[str]) -> "np.ndarray":
+        import numpy as np
+        try:
+            import requests
+        except ImportError:
+            raise RuntimeError("requests 未安装；RemoteEmbedder 需要 requests 库")
+        url = f"{self._api_base}/v1/embeddings"
+        resp = requests.post(
+            url,
+            json={"model": self._model, "input": texts},
+            headers={
+                "Authorization": f"Bearer {self._api_key}",
+                "Content-Type": "application/json",
+            },
+            timeout=self._timeout,
+        )
+        if resp.status_code != 200:
+            raise RuntimeError(
+                f"Embedding API {url} 返回 {resp.status_code}: {resp.text[:300]}"
+            )
+        data = resp.json()
+        items = sorted(data["data"], key=lambda x: x["index"])
+        vecs = np.array([it["embedding"] for it in items], dtype=np.float32)
+        # L2 归一化（与 LocalEmbedder 保持一致，IP 距离等价 cosine）
+        norms = np.linalg.norm(vecs, axis=1, keepdims=True)
+        norms = np.where(norms == 0, 1.0, norms)
+        return vecs / norms
+
+
+class PymilvusEmbedder:
+    """pymilvus 内置轻量 Embedding 模型（DefaultEmbeddingFunction）。
+
+    对应教程 ``pymilvus.model.DefaultEmbeddingFunction()``，768 维，
+    无需额外下载模型，``pip install pymilvus[model]`` 即可使用。
+    接口与 ``LocalEmbedder`` 一致。
+    """
+
+    def __init__(self) -> None:
+        self._model = None
+        self._dim: int | None = None
+
+    @property
+    def dim(self) -> int | None:
+        return self._dim
+
+    def load(self) -> None:
+        if self._model is not None:
+            return
+        try:
+            from pymilvus import model as milvus_model
+        except ImportError:
+            raise RuntimeError(
+                "pymilvus[model] 未安装；请 pip install pymilvus[model]"
+            )
+        self._model = milvus_model.DefaultEmbeddingFunction()
+        # DefaultEmbeddingFunction 固定 768 维
+        self._dim = 768
+        logger.info("[memory] PymilvusEmbedder 就绪 dim=%d", self._dim)
+
+    def encode(self, texts: list[str]) -> "np.ndarray":
+        import numpy as np
+        if self._model is None:
+            self.load()
+        vecs = np.array(self._model.encode_documents(texts), dtype=np.float32)
+        # L2 归一化
+        norms = np.linalg.norm(vecs, axis=1, keepdims=True)
+        norms = np.where(norms == 0, 1.0, norms)
+        return vecs / norms

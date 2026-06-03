@@ -5,9 +5,12 @@
 from __future__ import annotations
 
 import importlib
+import logging
 
 from .base_plugin import BasePlugin
 from .message import Message
+
+logger = logging.getLogger(__name__)
 
 
 class PluginManager:
@@ -33,15 +36,16 @@ class PluginManager:
         if plugin.name in self._plugins:
             raise ValueError(f"插件已注册: {plugin.name}")
         self._plugins[plugin.name] = plugin
-        # 回填 manager 引用，便于插件互相调用（如 monologue 调 llm + filter）
         plugin._manager = self
         plugin.on_register()
+        logger.info("插件注册完成: %s (kind=%s)", plugin.name, plugin.kind)
 
     def unregister(self, name: str) -> None:
         """按 name 移除插件，并触发其 on_unregister。"""
         plugin = self._plugins.pop(name, None)
         if plugin:
             plugin.on_unregister()
+            logger.info("插件已注销: %s", name)
 
     def get(self, name: str) -> BasePlugin:
         if name not in self._plugins:
@@ -69,6 +73,7 @@ class PluginManager:
         """按 ``msg.target`` 路由到对应插件的 handle，同步返回响应。"""
         if not msg.target:
             raise ValueError("消息缺少 target，无法路由")
+        logger.debug("dispatch %s → %s", msg.type, msg.target)
         return self.get(msg.target).handle(msg)
 
     def list(self) -> list[str]:

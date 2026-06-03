@@ -95,6 +95,10 @@ class LiveSession:
         if isinstance(audio_output_device, str) and audio_output_device.strip().lstrip("-").isdigit():
             audio_output_device = int(audio_output_device.strip())
         self._audio_output_device = audio_output_device
+        # 设备多匹配降级列表：当字符串名匹配到多个设备时，按优先级排序的候选索引
+        # （例如 CABLE Input 同时有 DirectSound/MME/WASAPI 三份），
+        # 当前首选不可用时自动降级试下一个
+        self._audio_device_candidates: list[int] = []
 
         # 输入排队：弹幕高峰时不丢消息（除非超过 maxsize）。
         # 用 PriorityQueue 让 admin/guard 插队到普通观众前面；同优先级按入队序号
@@ -792,42 +796,18 @@ class LiveSession:
         marks = marks or []
         if not marks:
             return
-        try:
-            from src.plugins.vts.expression_mapper import (
-                get_expression,
-                get_hotkey,
-                load_mapping,
-            )
-        except Exception:
-            return
         tag = marks[0].get("tag", "")
         if not tag:
             return
-        mapping = load_mapping()
-        hotkey_id = get_hotkey(tag, mapping)
-        if hotkey_id:
-            try:
-                self._pm.dispatch(Message(
-                    type="vts.hotkey.trigger",
-                    payload={"hotkey_id": hotkey_id},
-                    source="live",
-                    target=vts_name,
-                ))
-            except Exception as e:
-                logger.warning("触发 VTS hotkey 失败 tag=%s: %s", tag, e)
-            return
-        expr_file = get_expression(tag, mapping)
-        if not expr_file:
-            return
         try:
             self._pm.dispatch(Message(
-                type="vts.expression.activate",
-                payload={"name": expr_file},
+                type="vts.emotion.apply",
+                payload={"tag": tag},
                 source="live",
                 target=vts_name,
             ))
         except Exception as e:
-            logger.warning("触发 VTS 表情失败: %s", e)
+            logger.warning("触发 VTS 表情失败 tag=%s: %s", tag, e)
 
     def _synthesize(self, text: str) -> bytes | None:
         """调用 TTS 插件合成音频字节（一般是 mp3）。"""
@@ -857,8 +837,10 @@ class LiveSession:
 
     def _resolve_output_device(self, sd) -> None:
         """若 audio_output_device 是字符串且会产生多匹配（同一虚拟声卡在 MME/DirectSound/WASAPI
-        各注册一份是常见情况），按 host API 优先级 WASAPI > DirectSound > MME 选首个并缓存为
-        具体索引，避免每次播放都触发多匹配错误。None / int / 单一匹配的字符串不动。
+        各注册一份是常见情况），按 host API 优先级排序全部候选并缓存。
+
+        首选 DirectSound，播放失败时 `_play_audio` 自动降级试下一个候选，
+        避免 DirectSound 偶发 -2004287478 错误导致后续全部静音。
         """
         dev = self._audio_output_device
         if not isinstance(dev, str):
@@ -881,7 +863,6 @@ class LiveSession:
         # WASAPI 共享模式不做自动重采样，对采样率不匹配直接报 -9997；
         # DirectSound/MME 走 Windows 音频引擎能自动重采样。所以默认优先级
         # DirectSound > MME > WASAPI，最大化"配字符串名也能播得响"的概率。
-        # 真要追求低延迟可在 audio_output_device 直接填具体索引绕过这里。
         priority = ("windows directsound", "mme", "wasapi")
 
         def rank(item: tuple) -> int:
@@ -899,6 +880,8 @@ class LiveSession:
             dev, len(matches), chosen_idx, chosen["name"], host_name,
         )
         self._audio_output_device = chosen_idx
+        # 存储全部候选用以降级重试（当前首选也在列表首位）
+        self._audio_device_candidates = [m[0] for m in matches]
 
     def _play_audio(self, audio: bytes | None) -> None:
         """把 TTS 音频播放到配置的输出设备（直播场景指向 VB-CABLE Input）。
@@ -938,10 +921,7 @@ class LiveSession:
                 except Exception as e:
                     logger.debug("ASR pause 失败（忽略）: %s", e)
             try:
-                sd.play(data, sr, device=self._audio_output_device)
-                sd.wait()
-            except Exception as e:
-                logger.warning("音频播放失败 (device=%r): %s", self._audio_output_device, e)
+                self._play_audio_on_device(data, sr, sd)
             finally:
                 if asr_plugin is not None:
                     # 尾音衰减余量：避免扬声器残响被立刻识别成"半句"
@@ -950,6 +930,43 @@ class LiveSession:
                         asr_plugin.resume()
                     except Exception as e:
                         logger.debug("ASR resume 失败（忽略）: %s", e)
+
+    def _play_audio_on_device(self, data, sr, sd) -> None:
+        """在候选设备上尝试播放，首选失败时自动降级到下一个候选。
+
+        设备名称字符串匹配往往命中多个 host API（DirectSound/MME/WASAPI），
+        某个 API 可能临时不可用（DirectSound -2004287478 是常见现象），
+        此时不应直接静音，而应自动切到下一个候选。
+        """
+        candidates = list(self._audio_device_candidates)
+        # 确保当前首选在候选列表首位
+        current = self._audio_output_device
+        if current not in candidates:
+            candidates.insert(0, current)
+
+        last_error = None
+        for i, dev_idx in enumerate(candidates):
+            try:
+                sd.play(data, sr, device=dev_idx)
+                sd.wait()
+                # 成功：将下次首选设为此可用的设备
+                if dev_idx != current:
+                    logger.info(
+                        "音频设备降级成功: 从 %s 切换到 %s",
+                        current, dev_idx,
+                    )
+                    self._audio_output_device = dev_idx
+                return
+            except Exception as e:
+                last_error = e
+                if i == 0:
+                    logger.debug("首选音频设备 %s 失败，尝试降级候选: %s", dev_idx, e)
+                continue
+
+        logger.warning(
+            "所有音频设备候选均失败 (candidates=%s): %s",
+            candidates, last_error,
+        )
 
     # ---- 自言自语触发器 ----
 

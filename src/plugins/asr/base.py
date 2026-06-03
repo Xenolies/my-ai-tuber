@@ -8,11 +8,15 @@
 """
 from __future__ import annotations
 
+import logging
+
 import threading
 from abc import abstractmethod
 from typing import Callable
 
 from ...core import BasePlugin, Message
+
+logger = logging.getLogger(__name__)
 
 ASRCallback = Callable[[str], None]
 
@@ -42,10 +46,12 @@ class BaseASR(BasePlugin):
         self._callback = callback
 
     def start(self) -> None:
+        logger.info("ASR 启动监听: %s", self.name)
         """开始监听麦克风、持续识别。默认不支持，子类需覆写。"""
         raise NotImplementedError(f"{self.name} 不支持主动监听麦克风")
 
     def stop(self) -> None:
+        logger.info("ASR 停止监听: %s", self.name)
         """停止监听。默认 no-op；子类按需覆写。"""
         return
     def pause(self) -> None:
@@ -61,10 +67,6 @@ class BaseASR(BasePlugin):
         return self._muted.is_set()
 
     def _emit(self, text: str) -> None:
-        """识别出一句话时由子类调用，把文本推给回调；无回调或空文本时静默丢弃。
-
-        静音状态下也丢弃——作为子类主动丢帧之外的兜底防线。
-        """
         if self._muted.is_set():
             return
         cb = self._callback
@@ -76,6 +78,7 @@ class BaseASR(BasePlugin):
             pass
 
     def handle(self, msg: Message) -> Message:
+        logger.debug("ASR handle %s", msg.type)
         if msg.type != "asr.transcribe":
             raise ValueError(f"{self.name} 不支持消息类型: {msg.type}")
         text = self.transcribe(msg.payload, **(msg.meta.get("kwargs") or {}))

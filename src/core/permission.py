@@ -12,10 +12,22 @@
   - user：其他
 
 优先级用作 LiveSession 输入队列的排序（admin 先于 guard 先于 sc 先于 user）。
+
+开发者身份：
+  ``DEVELOPER_NAME`` 是项目开发者的标识名，用于各处统一引用。
+  ``is_developer(name)`` 提供大小写不敏感的比较。
 """
 from __future__ import annotations
 
 from enum import IntEnum
+
+# 项目开发者标识（与 VTS plugin_developer、persona owner 保持一致）
+DEVELOPER_NAME: str = "Xenovox"
+
+
+def is_developer(name: str) -> bool:
+    """检查给定名称是否为开发者（大小写不敏感）。"""
+    return name.strip().lower() == DEVELOPER_NAME.lower()
 
 
 class Role(IntEnum):

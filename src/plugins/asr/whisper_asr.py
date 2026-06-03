@@ -25,6 +25,35 @@ FRAME_MS = 30
 FRAME_SAMPLES = SAMPLE_RATE * FRAME_MS // 1000  # 480 samples
 FRAME_BYTES = FRAME_SAMPLES * 2  # int16 = 2 bytes
 
+# Whisper 静音/噪声幻觉高频短语（训练数据里常见结尾语，模型在无声时容易脑补）
+_HALLUCINATION_PATTERNS: list[str] = [
+    "谢谢观看",
+    "感謝觀看",
+    "謝謝觀看",
+    "感谢收看",
+    "字幕由",
+    "请订阅",
+    "订阅频道",
+    "点赞关注",
+    "下次再见",
+    "下期再见",
+    "拜拜",
+    "再见",
+]
+
+
+def _is_hallucination(text: str) -> bool:
+    """检测是否为 Whisper 在静音/噪声上的幻觉输出。"""
+    t = text.strip()
+    if not t:
+        return True
+    if len(t) <= 2 and t in ("你", "我", "他", "她", "是", "的", "了", "吗", "呢", "嗯", "啊", "哦"):
+        return True
+    for pat in _HALLUCINATION_PATTERNS:
+        if pat in t:
+            return True
+    return False
+
 
 class WhisperASR(BaseASR):
     """faster-whisper + webrtcvad 的本地实时 ASR。
@@ -84,6 +113,7 @@ class WhisperASR(BaseASR):
         失败不抛（让进程能起来），只是 model=None 后续 transcribe 返回空。
         但失败属于"用户最终会发现 ASR 不工作"的硬故障，日志用 error 级别。
         """
+        logger.info("加载 Whisper 模型: size=%s device=%s", self._model_size, self._device)
         try:
             from faster_whisper import WhisperModel
         except ImportError as e:
@@ -178,7 +208,13 @@ class WhisperASR(BaseASR):
             data = data.mean(axis=1)
         if sr != SAMPLE_RATE:
             data = self._resample(data, sr, SAMPLE_RATE)
-        return self._transcribe_array(data.astype(np.float32, copy=False))
+        return self._transcribe_with_filter(data.astype(np.float32, copy=False))
+
+    def _transcribe_with_filter(self, audio_f32) -> str:
+        text = self._transcribe_array(audio_f32).strip()
+        if _is_hallucination(text):
+            return ""
+        return text
 
     # ---- 主动接口（监听麦克风） ----
 
@@ -287,14 +323,12 @@ class WhisperASR(BaseASR):
     def _flush_segment(self, pcm: bytes) -> None:
         """把一句 PCM 转 float32 numpy 后送 Whisper，转写文本通过 _emit 推出。"""
         import numpy as np
-        # int16 → float32 [-1, 1]，Whisper 标准输入格式
         arr = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
         try:
-            text = self._transcribe_array(arr)
+            text = self._transcribe_with_filter(arr)
         except Exception as e:
             logger.warning("转写失败: %s", e)
             return
-        text = (text or "").strip()
         if text:
             self._emit(text)
 
@@ -304,10 +338,16 @@ class WhisperASR(BaseASR):
         segments, _info = self._model.transcribe(
             audio_f32,
             language=self._language,
-            vad_filter=False,  # 我们已经在外层做了 VAD
+            vad_filter=True,   # 二次 VAD，拦截外层 webrtcvad 漏过的噪声
             beam_size=1,       # 直播场景延迟优先；beam_size>1 会显著变慢
         )
-        return "".join(seg.text for seg in segments)
+        # no_speech_prob > 0.7 的片段直接丢弃，防止 Whisper 在静音上幻觉
+        texts: list[str] = []
+        for seg in segments:
+            if getattr(seg, "no_speech_prob", 0.0) > 0.7:
+                continue
+            texts.append(seg.text)
+        return "".join(texts)
 
     @staticmethod
     def _resample(data, src_sr: int, dst_sr: int):

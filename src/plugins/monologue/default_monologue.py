@@ -1,10 +1,14 @@
 """默认自言自语实现：复用已注册的 LLM + filter。"""
 from __future__ import annotations
 
+import logging
+
 from typing import Any
 
 from ...core import Message
 from .base import BaseMonologue
+
+logger = logging.getLogger(__name__)
 
 # 默认指令：让 LLM 基于人设说一句独白；明确禁掉 emoji/markdown 与人设硬约束保持一致
 _DEFAULT_INSTRUCTION = (
@@ -61,6 +65,7 @@ class DefaultMonologue(BaseMonologue):
         return "\n".join(lines)
 
     def generate(self, history: list[dict] | None = None, **kwargs) -> dict[str, Any]:
+        logger.debug("生成独白 history_size=%s", len(history or []))
         pm = self.manager
         llm = self._resolve("llm", self.llm_name)
         if pm is None or llm is None:

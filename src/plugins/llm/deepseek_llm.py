@@ -1,12 +1,16 @@
 """DeepSeek API 接入。OpenAI 兼容协议（``/v1/chat/completions``）。"""
 from __future__ import annotations
 
+import logging
+
 import json
 from typing import Iterator
 
 import httpx
 
 from .base import BaseLLM
+
+logger = logging.getLogger(__name__)
 
 
 class DeepSeekLLM(BaseLLM):
@@ -31,6 +35,7 @@ class DeepSeekLLM(BaseLLM):
         self._client: httpx.Client | None = None
 
     def on_register(self) -> None:
+        logger.info("DeepSeek 连接 %s", self.api_base)
         # 共用一个 Client，复用连接池
         self._client = httpx.Client(
             base_url=self.api_base,
@@ -42,6 +47,7 @@ class DeepSeekLLM(BaseLLM):
         )
 
     def on_unregister(self) -> None:
+        logger.info("DeepSeek 断开连接")
         if self._client:
             self._client.close()
             self._client = None
@@ -56,13 +62,18 @@ class DeepSeekLLM(BaseLLM):
         if self.system_prompt:
             messages.append({"role": "system", "content": self.system_prompt})
         messages.append({"role": "user", "content": prompt})
-        return {
+        body = {
             "model": kwargs.get("model", self.model),
             "messages": kwargs.get("messages", messages),
             "temperature": kwargs.get("temperature", 0.7),
             "max_tokens": kwargs.get("max_tokens", 1024),
             "stream": stream,
         }
+        # 透传 response_format（如 {"type": "json_object"}），用于 JSON 强制输出场景
+        rf = kwargs.get("response_format")
+        if rf:
+            body["response_format"] = rf
+        return body
 
     def chat(self, prompt: str, **kwargs) -> str:
         body = self._build_body(prompt, kwargs, stream=False)

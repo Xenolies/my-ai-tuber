@@ -12,12 +12,15 @@
 """
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import yaml
 from fastapi import HTTPException
 
 from src.core import PluginManager, LiveSession, build_plugin_manager, load_persona
+
+logger = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 CONFIG_DIR = BASE_DIR / "config"
@@ -136,6 +139,7 @@ def init_plugin_manager() -> None:
          ——此时即便没接弹幕/ASR，自言自语也能独立工作
     """
     global _pm, _live
+    logger.info("初始化 PluginManager & LiveSession...")
     config = get_full_config()
     plugin_cfg = config.get("Plugin", {}) or {}
 
@@ -173,8 +177,7 @@ def init_plugin_manager() -> None:
             _live.start_monologue()
         except Exception as e:
             # 启动失败不致命：用户后续可通过 /monologue/start 重试
-            import logging
-            logging.getLogger(__name__).warning("自言自语自动启动失败: %s", e)
+            logger.warning("自言自语自动启动失败: %s", e)
 
 
 def get_pm() -> PluginManager:
@@ -192,15 +195,17 @@ def get_live() -> LiveSession:
 def shutdown() -> None:
     """lifespan 退出时调用：停掉正在跑的直播 + 自言自语。"""
     global _live
+    logger.info("正在关闭服务...")
     if _live is not None:
         try:
             _live.stop_monologue()
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("停止自言自语异常: %s", e)
         try:
             _live.stop()
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("停止 LiveSession 异常: %s", e)
+    logger.info("服务关闭完成")
 
 
 def first_plugin_of(pm: PluginManager, kind: str) -> str:

@@ -1,10 +1,12 @@
 """LLM 驱动的 Live2D 动作参数生成器。
 
 参考 MoeChat 的 ExpressionGeneratorV2 设计，适配 llm_test311 的插件架构：
-  - 参数别名系统：用短别名（ax/elo/mf 等）替代完整参数 ID，节省约 75% token
-  - LLM 动态生成：根据对话文本 + 上下文实时生成 Live2D 参数值
-  - 参数安全裁剪：过滤幻觉参数、范围裁剪、嘴部可选排除
+  - 参数别名系统：用短别名（ax/elo/mf 等）节省 LLM 输出的 token
+  - 动态参数发现：从 VTS 拉取当前模型的真实 Live2D 参数（含 min/max/default），
+    替代硬编码的范围常量，LLM 拿到完整的模型能力清单
+  - 参数安全裁剪：过滤幻觉参数、范围裁剪、眼睛二值化、关节放大
   - 动作连贯性：通过 ``_last_params`` 追踪前一帧参数，传给 LLM 保持自然过渡
+  - 模型专属提示词：支持 custom_prompt，适配不同 Live2D 模型的特色参数
 
 非插件——供 LiveSession / chat 路由直接使用，类比 summarizer.py。
 """
@@ -23,10 +25,10 @@ from ...core.plugin_manager import PluginManager
 logger = logging.getLogger(__name__)
 
 # ============================================================
-# 参数别名系统（对齐 MoeChat V2）
+# 参数别名系统（fallback；VTS 在线时从 Live2DParameterListRequest 动态获取）
 # ============================================================
 
-# 别名 → 完整参数 ID
+# 别名 → 完整参数 ID（用于 LLM 输出层，减少 token 消耗）
 ALIAS_TO_PARAM: dict[str, str] = {
     # 眼睛
     "elo": "ParamEyeLOpen",
@@ -58,7 +60,30 @@ ALIAS_TO_PARAM: dict[str, str] = {
 # 反向映射
 PARAM_TO_ALIAS: dict[str, str] = {v: k for k, v in ALIAS_TO_PARAM.items()}
 
-# 参数的默认范围（用于裁剪未在模型文件中声明的参数）
+# 别名 → 可读中文说明（用于 LLM 提示词）
+ALIAS_DESCRIPTIONS: dict[str, str] = {
+    "elo":  "左眼开度 [0,1]",
+    "ero":  "右眼开度 [0,1]",
+    "els":  "左眼微笑 [0,1]",
+    "ers":  "右眼微笑 [0,1]",
+    "ebx":  "眼球水平 [-1,1]",
+    "eby":  "眼球垂直 [-1,1]",
+    "bly":  "左眉高度 [-1,1]",
+    "bry":  "右眉高度 [-1,1]",
+    "bls":  "左眉形态 [-1,1]",
+    "brs":  "右眉形态 [-1,1]",
+    "mf":   "嘴型 [-1,1]",
+    "mo":   "嘴巴张开 [0,1]",
+    "chk":  "脸颊红晕 [0,1]",
+    "ax":   "头部X轴角度 [-30,30]",
+    "ay":   "头部Y轴角度 [-30,30]",
+    "az":   "头部Z轴角度 [-30,30]",
+    "bx":   "身体X轴角度 [-30,30]",
+    "by":   "身体Y轴角度 [-30,30]",
+    "bz":   "身体Z轴角度 [-30,30]",
+}
+
+# 默认范围（VTS 不在线时的 fallback）
 _DEFAULT_RANGES: dict[str, tuple[float, float, float]] = {
     "ParamEyeLOpen":      (0.0, 1.0, 1.0),
     "ParamEyeROpen":      (0.0, 1.0, 1.0),
@@ -81,42 +106,110 @@ _DEFAULT_RANGES: dict[str, tuple[float, float, float]] = {
     "ParamBodyAngleZ":    (-30.0, 30.0, 0.0),
 }
 
-# 嘴部参数 ID（TTS 口型同步场景需排除，避免与麦克风口型冲突）
+# 嘴部参数 ID（TTS 口型同步场景需排除）
 _MOUTH_PARAM_IDS = {"ParamMouthForm", "ParamMouthOpenY"}
 
-# 供 LLM 使用的参数描述文本
-PARAM_DESCRIPTIONS = """可用参数（使用别名输出）：
-- elo/ero: 左/右眼开度 [0,1]，1=全开，0=全闭
-- els/ers: 左/右眼微笑 [0,1]，1=微笑，0=正常
-- ebx/eby: 眼球方向 [-1,1]，正=右/上，负=左/下
-- bly/bry: 眉毛高度 [-1,1]，正=上扬，负=下压
-- bls/brs: 眉毛形态 [-1,1]，正=开心眉，负=生气眉
-- mf: 嘴型 [-1,1]，正=微笑，负=悲伤
-- mo: 嘴巴张开 [0,1]，1=全开
-- chk: 脸颊红晕 [0,1]，1=最红（害羞/激动）
-- ax/ay/az: 头部角度 [-30,30]，正=右转/上仰/右倾
-- bx/by/bz: 身体角度 [-30,30]，正=右转/上仰/右倾"""
+# 面部核心参数——VTS 参数清单里命中这些关键字时列入"必须输出"列表
+_CORE_PARAM_WORDS = (
+    "eye", "brow", "mouth", "cheek", "angle", "body",
+)
 
 
-def _get_alias(param_id: str) -> str:
-    return PARAM_TO_ALIAS.get(param_id, param_id)
+def _is_mouth_param(param_id: str) -> bool:
+    """判断参数是否属于嘴部相关。"""
+    return (param_id or "").lower().find("mouth") >= 0
+
+
+def _is_eye_open_param(param_id: str) -> bool:
+    """判断是否为眼睛开闭类参数（对二值化策略敏感）。"""
+    pid = (param_id or "").lower().replace("_", "")
+    return "eye" in pid and "open" in pid
+
+
+def _is_joint_like(param_id: str) -> bool:
+    """判断是否属于关节/姿态参数（可放大）。"""
+    pid = (param_id or "").lower()
+    if "mouth" in pid:
+        return False
+    if "eye" in pid and "open" in pid:
+        return False
+    hints = ("angle", "body")
+    return any(h in pid for h in hints)
+
+
+def _is_core_param(param_id: str) -> bool:
+    """判断是否属于面部核心参数（应列入"必须输出"清单）。"""
+    pid = (param_id or "").lower()
+    return any(w in pid for w in _CORE_PARAM_WORDS)
 
 
 def _resolve_alias(alias: str) -> str | None:
     return ALIAS_TO_PARAM.get(alias)
 
 
-def _convert_aliases(aliases_dict: dict[str, float]) -> dict[str, float]:
-    """将别名字典转换为完整参数 ID 字典；无效别名忽略。"""
-    result: dict[str, float] = {}
-    for alias, value in aliases_dict.items():
-        param_id = _resolve_alias(alias)
-        if param_id:
-            try:
-                result[param_id] = float(value)
-            except (TypeError, ValueError):
-                continue
-    return result
+def _get_alias(param_id: str) -> str:
+    return PARAM_TO_ALIAS.get(param_id, param_id)
+
+
+def _auto_alias(param_id: str) -> str:
+    """为不在预定义别名表中的参数 ID 自动生成短别名。"""
+    name = param_id
+    if name.startswith("Param"):
+        name = name[5:]
+    if not name:
+        return param_id.lower()
+    if name.isdigit():
+        return f"p{name}"
+    words = re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?=[A-Z][a-z]|\d|$)|[A-Z][a-z]*|\d+", name)
+    alias = "".join(w[0].lower() for w in words if w)
+    if len(alias) < 2:
+        alias = name[:3].lower()
+    return alias
+
+
+def load_vtube_parameters(vtube_json_path: str) -> dict:
+    """从 VTube Studio 模型配置文件加载 ParameterSettings。
+
+    返回:
+        {
+            "ranges": {param_id: (min, max, default)},
+            "aliases": {alias: param_id},
+            "descriptions": {alias: "名称 [min,max]"},
+        }
+    """
+    with open(vtube_json_path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+
+    param_settings = data.get("ParameterSettings", [])
+    ranges: dict[str, tuple[float, float, float]] = {}
+    aliases: dict[str, str] = {}
+    descriptions: dict[str, str] = {}
+
+    for p in param_settings:
+        pid = p.get("OutputLive2D", "")
+        if not pid:
+            continue
+        name = p.get("Name", "")
+        lo = float(p.get("OutputRangeLower", -30))
+        hi = float(p.get("OutputRangeUpper", 30))
+        if lo > hi:
+            lo, hi = hi, lo
+        default = round((lo + hi) / 2.0, 4)
+
+        alias = PARAM_TO_ALIAS.get(pid) or _auto_alias(pid)
+
+        ranges[pid] = (lo, hi, default)
+        aliases[alias] = pid
+        label = f"{name} [{lo:.1f},{hi:.1f}]" if name else f"[{lo:.1f},{hi:.1f}]"
+        descriptions[alias] = label
+
+    logger.info(
+        "[motion] 从 %s 加载了 %d 个模型参数 (预定义%d + 自动生成%d)",
+        vtube_json_path, len(ranges),
+        sum(1 for pid in ranges if pid in PARAM_TO_ALIAS),
+        sum(1 for pid in ranges if pid not in PARAM_TO_ALIAS),
+    )
+    return {"ranges": ranges, "aliases": aliases, "descriptions": descriptions}
 
 
 # ============================================================
@@ -154,7 +247,7 @@ class MotionGenerator:
 
     或一步完成::
 
-        await gen.generate_and_inject(text="你好呀~", context="用户: 你好")
+        gen.generate_and_inject(text="你好呀~", context="用户: 你好")
     """
 
     def __init__(
@@ -163,17 +256,44 @@ class MotionGenerator:
         exclude_mouth: bool = True,
         motion_boost: float = 1.25,
         timeout_seconds: float = 5.0,
+        eye_open_binary: bool = False,
+        custom_prompt: str = "",
+        vtube_config_path: str = "",
     ) -> None:
         self._pm = pm
-        # TTS 场景默认排除嘴部参数，让 VTS 麦克风口型同步独立驱动嘴巴
         self._exclude_mouth = exclude_mouth
-        # 关节类参数放大倍率（让动作更明显）
         self._motion_boost = max(1.0, float(motion_boost))
         self._timeout = timeout_seconds
+        self._eye_open_binary = eye_open_binary
+        self._custom_prompt = custom_prompt.strip()
+
+        # 从 vtube.json 加载模型专属参数表
+        if vtube_config_path:
+            vtube_cfg = load_vtube_parameters(vtube_config_path)
+            self._vtube_ranges: dict[str, tuple[float, float, float]] = vtube_cfg["ranges"]
+            self._vtube_aliases: dict[str, str] = vtube_cfg["aliases"]
+            self._vtube_descriptions: dict[str, str] = vtube_cfg["descriptions"]
+        else:
+            self._vtube_ranges = {}
+            self._vtube_aliases = {}
+            self._vtube_descriptions = {}
+
+        logger.info(
+            "[motion] MotionGenerator 初始化: exclude_mouth=%s, motion_boost=%.2f, "
+            "eye_open_binary=%s, timeout=%.1fs, custom_prompt=%s, vtube_params=%d",
+            self._exclude_mouth, self._motion_boost, self._eye_open_binary,
+            self._timeout, bool(self._custom_prompt), len(self._vtube_ranges),
+        )
 
         # 动作连贯性状态
         self._last_params: dict[str, float] = {}
         self._lock = threading.Lock()
+
+        # 动态 VTS 参数缓存（从 Live2DParameterListRequest 拉取）
+        # key = param_id, value = {"min", "max", "default"}
+        self._vts_params: dict[str, dict] | None = None
+        self._vts_params_lock = threading.Lock()
+        self._vts_fetch_attempted = False
 
     # ---- 公开接口 ----
 
@@ -204,7 +324,7 @@ class MotionGenerator:
 
         Args:
             text: 当前要生成动作的文本（如 TTS 句子或助手回复片段）
-            context: 对话场景背景（如 "用户: xxx\n回复: yyy"）
+            context: 对话场景背景（如 "用户: xxx\\n回复: yyy"）
             duration_ms: 动作总时长（毫秒），用于 LLM 规划动作节奏
             previous_params: 前一个动作的参数（None 则用内部追踪的上一帧）
         """
@@ -232,7 +352,12 @@ class MotionGenerator:
                 payload=text,
                 source="motion_generator",
                 target=llm_name,
-                meta={"kwargs": {"messages": messages}},
+                meta={"kwargs": {
+                    "messages": messages,
+                    "response_format": {"type": "json_object"},
+                    "temperature": 0.3,
+                    "max_tokens": 512,
+                }},
             ))
         except Exception as e:
             logger.warning("[motion] LLM 调用失败: %s", e)
@@ -286,24 +411,189 @@ class MotionGenerator:
             self._last_params.clear()
         logger.info("[motion] 状态已重置")
 
+    @property
+    def custom_prompt(self) -> str:
+        return self._custom_prompt
+
+    @custom_prompt.setter
+    def custom_prompt(self, value: str) -> None:
+        self._custom_prompt = (value or "").strip()
+
+    # ---- 动态 VTS 参数 ----
+
+    def _fetch_vts_params(self) -> dict[str, dict] | None:
+        """从 VTS 拉取当前模型的 Live2D 参数清单（含 min/max/default）。
+
+        只在首次注入成功时触发一次，后续复用缓存。VTS 不在线则返回 None。
+        """
+        with self._vts_params_lock:
+            if self._vts_fetch_attempted:
+                return self._vts_params
+            self._vts_fetch_attempted = True
+
+        vts_name = self._pm.first_of_kind("vts")
+        if vts_name is None:
+            return None
+
+        try:
+            out = self._pm.dispatch(Message(
+                type="vts.params.list",
+                payload={},
+                source="motion_generator",
+                target=vts_name,
+            ))
+        except Exception as e:
+            logger.warning("[motion] 拉取 VTS 参数失败: %s", e)
+            return None
+
+        payload = out.payload or {}
+        params_list = payload.get("parameters") or []
+        if not params_list:
+            return None
+
+        parsed: dict[str, dict] = {}
+        for p in params_list:
+            pid = p.get("id", "")
+            if not pid:
+                continue
+            parsed[pid] = {
+                "min": float(p.get("min", -30)),
+                "max": float(p.get("max", 30)),
+                "default": float(p.get("default", 0)),
+            }
+        with self._vts_params_lock:
+            self._vts_params = parsed
+        logger.info("[motion] 从 VTS 拉取到 %d 个 Live2D 参数", len(parsed))
+        return parsed
+
+    def _get_param_range(self, param_id: str) -> tuple[float, float, float]:
+        """返回 ``(min, max, default)``，优先 VTS 真实范围，其次 vtube.json，再硬编码默认。"""
+        vts = self._vts_params
+        if vts and param_id in vts:
+            info = vts[param_id]
+            return info["min"], info["max"], info["default"]
+        if param_id in self._vtube_ranges:
+            return self._vtube_ranges[param_id]
+        if param_id in _DEFAULT_RANGES:
+            return _DEFAULT_RANGES[param_id]
+        return (-30.0, 30.0, 0.0)
+
+    def _all_known_params(self) -> dict[str, dict]:
+        """返回"当前已知的所有可用参数"，优先 VTS，其次 vtube.json，最后硬编码默认。
+
+        返回结构：``{param_id: {min, max, default}}``。
+        """
+        vts = self._fetch_vts_params()
+        if vts:
+            return dict(vts)
+        result: dict[str, dict] = {}
+        if self._vtube_ranges:
+            for pid, (min_v, max_v, default_v) in self._vtube_ranges.items():
+                result[pid] = {"min": min_v, "max": max_v, "default": default_v}
+        else:
+            for pid, (min_v, max_v, default_v) in _DEFAULT_RANGES.items():
+                result[pid] = {"min": min_v, "max": max_v, "default": default_v}
+        return result
+
     # ---- 提示词构建 ----
 
+    def _build_parameter_descriptions(self) -> str:
+        """将可用参数整理为 LLM 提示词文本片段。
+
+        优先使用 VTS 动态参数（含真实范围）；VTS 不在线时降级为别名表。
+        """
+        params = self._all_known_params()
+        if not params:
+            return "（参数清单暂不可用）"
+
+        rows: list[str] = []
+        for pid, info in sorted(params.items()):
+            alias = _get_alias(pid)
+            desc = self._vtube_descriptions.get(alias) or ALIAS_DESCRIPTIONS.get(alias, "")
+            min_v = info["min"]
+            max_v = info["max"]
+            label = f"{desc}" if desc else f"范围[{min_v},{max_v}]"
+            rows.append(f"  - {alias} ({pid}): {label}")
+        return "\n".join(rows)
+
+    def _must_output_aliases(self) -> list[str]:
+        """根据当前已知参数动态决定"必须输出"别名列表。
+
+        优先从 VTS 参数中筛选面部核心参数；VTS 不在线时使用 vtube.json；
+        都没有则降级为预定义清单。
+        """
+        params = self._vts_params
+        if params:
+            result: list[str] = []
+            for pid in sorted(params.keys()):
+                if _is_core_param(pid):
+                    alias = _get_alias(pid)
+                    if alias not in result:
+                        result.append(alias)
+            return result or list(ALIAS_DESCRIPTIONS.keys())
+        if self._vtube_ranges:
+            result = []
+            for pid in sorted(self._vtube_ranges):
+                if _is_core_param(pid):
+                    alias = _get_alias(pid)
+                    if alias not in result:
+                        result.append(alias)
+            fallback = list(self._vtube_descriptions.keys())
+            return result or fallback
+        return list(ALIAS_DESCRIPTIONS.keys())
+
     def _build_system_prompt(self) -> str:
-        """构建系统提示词（固定部分，利于 LLM 缓存命中）。"""
-        return f"""你是一个 Live2D 虚拟形象的动作控制器。根据输入文本和对话场景生成动作参数。
+        """构建系统提示词。
 
-{PARAM_DESCRIPTIONS}
+        注入动态参数清单 + 别名映射表 + 模型专属规则，
+        让 LLM 拿到尽可能完整的模型能力信息。
+        """
+        param_descriptions = self._build_parameter_descriptions()
+        must_aliases = self._must_output_aliases()
+        must_list = "、".join(must_aliases)
 
-输出为 JSON：
+        eye_rule = (
+            "眼睛开闭类参数必须只输出最小值（闭合）或最大值（全开），不要输出中间值。"
+            if self._eye_open_binary
+            else "眼睛开闭类参数可以输出区间内连续值。"
+        )
+        joint_rule = (
+            "头部/身体等关节参数可适度放大变化，让动作更明显。"
+            if self._motion_boost > 1.0
+            else ""
+        )
+
+        base = f"""你是一个 Live2D 虚拟形象的动作控制器。根据输入文本和对话场景生成动作参数。
+
+每次输出必须包含以下参数的数值（不得遗漏）：
+{must_list}
+
+可用参数（括号内为完整 ID 及范围）：
+{param_descriptions}
+
+输出格式（单帧 JSON）：
 {{"duration": 1500, "params": {{"ax": 15, "ay": -5, "els": 1}}}}
 
 规则：
-1. 使用参数别名输出（如 ax 代替 ParamAngleX）
-2. 参数组合要自然，面部表情要丰富多样
-3. 动作幅度要明显，不要太保守
-4. 只需输出单帧动作，持续时间由 duration 字段控制
-5. 从回复文本中推断最真实的情绪和意图，生成最合适的动作
-6. 前一个动作参数可以帮助保持动作的连贯性，避免突兀变化"""
+1. 使用参数别名输出（如 ax 代替 ParamAngleX），duration 单位为 ms
+2. 参数组合要自然且丰富——尤其眼睛（elo/ero/els/ers/ebx/eby）、眉毛（bly/bry/bls/brs）、
+   头部角度（ax/ay/az）要组合变化，避免单一参数主导，动作幅度要明显
+3. {eye_rule}
+4. {joint_rule}
+5. 从回复文本推断真实情绪和意图来生成动作：
+   - 开心/惊讶 → 眼睛睁大（elo/ero 接近最大值）、眉毛上扬（bly/bry 正偏）
+   - 害羞/撒娇 → 脸颊红晕（chk 增大）、头微侧（ax/ay 小幅偏转）
+   - 悲伤/低落 → 眼睛半闭（elo/ero 中低值）、眉毛下拉（bly/bry 负偏）
+   - 生气/严厉 → 眉毛下压（bly/bry 负偏）、嘴型收紧（mf 负偏）
+   - 疑惑/思考 → 眼球偏转（ebx/eby）、歪头（az 偏转）
+   - 点头/附和 → ay 向上小幅摆动
+6. 前一个动作参数有助于保持连贯性——新动作的头部/眼睛/眉毛不要跟上次差太多
+7. 仅输出 JSON，不要解释"""
+
+        if self._custom_prompt:
+            base += f"\n\n【模型专属规则】\n{self._custom_prompt}"
+
+        return base
 
     def _build_context_message(
         self,
@@ -348,29 +638,86 @@ class MotionGenerator:
 
     # ---- 响应解析 ----
 
+    def _convert_aliases(self, aliases_dict: dict[str, float]) -> dict[str, float]:
+        """将别名字典转换为完整参数 ID 字典；无效别名忽略。
+
+        同时检查预定义别名表和 vtube.json 扩展别名表。
+        """
+        result: dict[str, float] = {}
+        for alias, value in aliases_dict.items():
+            param_id = ALIAS_TO_PARAM.get(alias) or self._vtube_aliases.get(alias)
+            if param_id:
+                try:
+                    result[param_id] = float(value)
+                except (TypeError, ValueError):
+                    continue
+        return result
+
+    @staticmethod
+    def _extract_json_balanced(text: str) -> str | None:
+        """从文本中提取第一个平衡的 JSON 对象。
+
+        用栈追踪括号深度 + 字符串状态机，比贪婪正则 ``\{[\s\S]*\}`` 可靠得多——
+        后者在 LLM 输出多个 JSON 块或正文含 ``{}`` 时会匹配到非 JSON 内容。
+        """
+        start = text.find("{")
+        if start == -1:
+            return None
+
+        depth = 0
+        in_string = False
+        escape = False
+
+        for i in range(start, len(text)):
+            c = text[i]
+            if escape:
+                escape = False
+                continue
+            if c == "\\" and in_string:
+                escape = True
+                continue
+            if c == '"':
+                in_string = not in_string
+                continue
+            if in_string:
+                continue
+            if c in "{[":
+                depth += 1
+            elif c in "}]":
+                depth -= 1
+                if depth == 0:
+                    return text[start:i + 1]
+
+        return None
+
     @staticmethod
     def _parse_llm_response(raw: str) -> dict[str, Any]:
         """从 LLM 原始回复中提取 JSON。"""
-        # 尝试直接解析
+        # 1) 尝试直接解析（最理想的情况）
         try:
             return json.loads(raw)
         except json.JSONDecodeError:
             pass
-        # 尝试提取 ```json ... ``` 代码块
+        # 2) 尝试提取 ```json ... ``` 代码块
         m = re.search(r"```(?:json)?\s*([\s\S]*?)```", raw)
         if m:
             try:
                 return json.loads(m.group(1))
             except json.JSONDecodeError:
                 pass
-        # 尝试提取第一个 {...} 对象
-        m = re.search(r"\{[\s\S]*\}", raw)
-        if m:
+        # 3) 平衡括号提取（处理 LLM "废话 + JSON + 废话" 的输出）
+        extracted = MotionGenerator._extract_json_balanced(raw)
+        if extracted:
             try:
-                return json.loads(m.group(0))
+                return json.loads(extracted)
             except json.JSONDecodeError:
                 pass
-        logger.warning("[motion] 无法解析 LLM 响应 JSON: %.100s...", raw)
+        # 4) 全部失败：留完整响应供排查（截断保护）
+        snippet = raw[:300].replace("\n", "\\n")
+        logger.warning(
+            "[motion] 无法解析 LLM 响应 JSON (len=%d): %s%s",
+            len(raw), snippet, "..." if len(raw) > 300 else "",
+        )
         return {}
 
     def _parse_frames(self, raw_result: dict, fallback_duration: float) -> list[MotionFrame]:
@@ -385,9 +732,7 @@ class MotionGenerator:
             duration = fallback_duration
 
         raw_params = raw_result.get("params", {})
-        # 别名 → 完整 ID
-        parameters = _convert_aliases(raw_params)
-        # 安全裁剪
+        parameters = self._convert_aliases(raw_params)
         parameters = self._clamp_parameters(parameters)
 
         expression = raw_result.get("expr", [])
@@ -402,43 +747,73 @@ class MotionGenerator:
         """校验并裁剪 LLM 输出的参数。
 
         处理流程：
-        1. 丢弃未知参数（防止 LLM 幻觉）
+        1. 丢弃未知参数（优先 VTS 真实参数集，其次 fallback 表）
         2. 可选排除嘴部参数（TTS 口型由麦克风驱动）
         3. 对关节类参数做幅度放大
-        4. 按 [min, max] 裁剪
+        4. 可选对眼睛开闭参数做二值化
+        5. 按 [min, max] 裁剪
         """
+        # 决定已知参数集：优先 VTS，其次 vtube.json / 硬编码 fallback
+        known = self._vts_params
+        if known is None:
+            known = self._all_known_params()
+
+        dropped_unknown: list[str] = []
+        dropped_mouth: list[str] = []
+        boosted: list[str] = []
+        binarized: list[str] = []
+
         validated: dict[str, float] = {}
         for param_id, value in parameters.items():
-            if param_id not in _DEFAULT_RANGES:
+            if param_id not in known:
+                dropped_unknown.append(param_id)
                 continue
-            if self._exclude_mouth and param_id in _MOUTH_PARAM_IDS:
+            if self._exclude_mouth and _is_mouth_param(param_id):
+                dropped_mouth.append(param_id)
                 continue
 
-            min_v, max_v, default_v = _DEFAULT_RANGES[param_id]
+            info = known[param_id]
+            min_v = info["min"]
+            max_v = info["max"]
+            default_v = info["default"]
+            if min_v > max_v:
+                min_v, max_v = max_v, min_v
+
             try:
                 num = float(value)
             except (TypeError, ValueError):
                 continue
 
-            # 关节类参数放大
-            if self._is_joint_param(param_id):
+            # 关节放大
+            if _is_joint_like(param_id):
+                before = num
                 num = default_v + (num - default_v) * self._motion_boost
+                boosted.append(f"{_get_alias(param_id)}:{before:.2f}→{num:.2f}")
 
-            validated[param_id] = max(min_v, min(max_v, num))
+            # 眼睛二值化
+            if self._eye_open_binary and _is_eye_open_param(param_id):
+                before = num
+                mid = (min_v + max_v) / 2.0
+                num = max_v if num >= mid else min_v
+                binarized.append(f"{_get_alias(param_id)}:{before:.2f}→{num:.2f}")
+
+            validated[param_id] = round(max(min_v, min(max_v, num)), 4)
+
+        if dropped_unknown:
+            logger.info("[motion] 丢弃未知参数: %s", dropped_unknown)
+        if dropped_mouth:
+            logger.info("[motion] 排除嘴部参数: %s", dropped_mouth)
+        if boosted:
+            logger.info("[motion] 关节放大(boost=%.2f): %s", self._motion_boost, boosted)
+        if binarized:
+            logger.info("[motion] 眼睛二值化: %s", binarized)
+        logger.info("[motion] 最终参数: %s",
+                     {_get_alias(k): v for k, v in validated.items()})
+
         return validated
 
     @staticmethod
-    def _is_joint_param(param_id: str) -> bool:
-        """判断是否为关节/姿态类参数（可放大）。"""
-        pid = param_id.lower()
-        if "mouth" in pid:
-            return False
-        if "eye" in pid and "open" in pid:
-            return False
-        hints = ("angle", "body")
-        return any(h in pid for h in hints)
-
-    def _prepare_vts_params(self, parameters: dict[str, float]) -> list[dict]:
+    def _prepare_vts_params(parameters: dict[str, float]) -> list[dict]:
         """将参数字典转为 VTS InjectParameterDataRequest 格式。"""
         return [
             {"id": pid, "value": round(v, 4)}

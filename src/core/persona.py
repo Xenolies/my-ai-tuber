@@ -5,9 +5,12 @@
 """
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import yaml
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_PERSONA_PATH = (
     Path(__file__).resolve().parent.parent.parent / "config" / "persona_config.yaml"
@@ -17,6 +20,7 @@ DEFAULT_PERSONA_PATH = (
 def load_persona(path: Path | str | None = None) -> dict:
     """读取 persona 配置；未指定路径时使用项目根下默认路径。"""
     p = Path(path) if path else DEFAULT_PERSONA_PATH
+    logger.info("加载人设配置: %s", p)
     with open(p, "r", encoding="utf-8") as f:
         return yaml.safe_load(f) or {}
 
@@ -25,7 +29,9 @@ def build_system_prompt(persona: dict) -> str:
     """把 persona dict 渲染为多行中文 system prompt。
 
     输入结构（来自 persona_config.yaml）：
+      - owner: developer/relationship/admin_commands_note
       - identity: name/age/occupation/background/personality_type
+      - permission_awareness: role_hierarchy/admin_interaction/guard_interaction/user_interaction
       - language_style: vocabulary/sentence_pattern/emotional_tone/taboos
       - output_format: rules/allowed_emotion_tags/examples{good,bad}
       - behavior_patterns: response_strategy/interaction_style/special_skills
@@ -33,13 +39,26 @@ def build_system_prompt(persona: dict) -> str:
 
     缺字段会被静默跳过，不会抛错。
     """
+    owner = persona.get("owner", {}) or {}
     identity = persona.get("identity", {}) or {}
+    perm = persona.get("permission_awareness", {}) or {}
     style = persona.get("language_style", {}) or {}
     output_fmt = persona.get("output_format", {}) or {}
     behavior = persona.get("behavior_patterns", {}) or {}
     knowledge = persona.get("knowledge_domains", {}) or {}
 
     lines: list[str] = []
+
+    # 开发者 / 所有者信息
+    if owner:
+        dev = owner.get("developer", "")
+        dev_label = owner.get("developer_label", "开发者")
+        relationship = owner.get("relationship", "")
+        admin_note = owner.get("admin_commands_note", "")
+        if dev:
+            lines.append(f"【所有者】你的{dev_label}是 {dev}。{relationship}")
+        if admin_note:
+            lines.append(admin_note)
 
     # 基本身份
     name = identity.get("name", "")
@@ -52,6 +71,22 @@ def build_system_prompt(persona: dict) -> str:
         lines.append(f"性格背景：{background}")
     if ptype:
         lines.append(f"人格类型：{ptype}")
+
+    # 权限感知
+    if perm:
+        lines.append("【用户权限层级】")
+        hierarchy = perm.get("role_hierarchy", "")
+        admin_inter = perm.get("admin_interaction", "")
+        guard_inter = perm.get("guard_interaction", "")
+        user_inter = perm.get("user_interaction", "")
+        if hierarchy:
+            lines.append(f"- {hierarchy}")
+        if admin_inter:
+            lines.append(f"- 管理员：{admin_inter}")
+        if guard_inter:
+            lines.append(f"- 舰长：{guard_inter}")
+        if user_inter:
+            lines.append(f"- 观众：{user_inter}")
 
     # 说话风格
     if style:

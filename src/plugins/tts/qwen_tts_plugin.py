@@ -5,14 +5,20 @@
 """
 from __future__ import annotations
 
+import logging
+
 import io
 import re
+import time
+from typing import Iterator
 
 import numpy as np
 import soundfile as sf
 import torch
 
-from .base import BaseTTS
+from .base import BaseTTS, split_sentences
+
+logger = logging.getLogger(__name__)
 
 _CN_RE = re.compile(r"[一-鿿]")
 
@@ -61,7 +67,7 @@ class QwenTTS(BaseTTS):
 
         if dtype is None:
             self.dtype: torch.dtype = (
-                torch.bfloat16 if device_map.startswith("cuda") else torch.float32
+                torch.bfloat16 if device_map.startswith("cuda") else torch.float16
             )
         elif isinstance(dtype, str):
             self.dtype = getattr(torch, dtype)
@@ -72,6 +78,7 @@ class QwenTTS(BaseTTS):
         self._prompt = None
 
     def on_register(self) -> None:
+        logger.info("加载 Qwen3-TTS 模型: %s", self.model_path)
         from qwen_tts import Qwen3TTSModel
 
         self._model = Qwen3TTSModel.from_pretrained(
@@ -94,24 +101,57 @@ class QwenTTS(BaseTTS):
         if language == "Auto":
             language = _detect_language(text)
 
+        gen_kwargs = self._filter_gen_kwargs(kwargs)
+        return self._synth_one(text, language, gen_kwargs)
+
+    def synthesize_stream(self, text: str, **kwargs) -> Iterator[tuple[str, bytes]]:
+        """按句流式合成：复用已构建的 voice clone prompt 与过滤后的 gen_kwargs，
+        逐句调用底层 ``generate_voice_clone`` 并 yield ``(句子, wav 字节)``。
+
+        相比基类默认实现，省去每句重复构造 gen_kwargs / 语言检测的开销；
+        语言固定为 Auto 时会按句单独检测，混合中英时更稳。
+        """
+        if self._model is None:
+            raise RuntimeError("QwenTTS 模型未加载，请检查 on_register 是否已调用")
+
+        sents = split_sentences(text)
+        if not sents and text and text.strip():
+            sents = [text.strip()]
+        if not sents:
+            return
+
+        default_lang = kwargs.get("language", self.default_language)
+        gen_kwargs = self._filter_gen_kwargs(kwargs)
+
+        for sent in sents:
+            lang = _detect_language(sent) if default_lang == "Auto" else default_lang
+            t0 = time.perf_counter()
+            audio = self._synth_one(sent, lang, gen_kwargs)
+            self._log_rtf(sent, audio, time.perf_counter() - t0)
+            if audio:
+                yield sent, audio
+
+    @staticmethod
+    def _filter_gen_kwargs(kwargs: dict) -> dict:
         # 过滤掉非生成参数，只向 generate_voice_clone 透传未知 kwargs
-        gen_kwargs = {
+        return {
             k: v for k, v in kwargs.items()
             if k not in ("language", "voice", "rate", "volume")
         }
 
+    def _synth_one(self, text: str, language: str, gen_kwargs: dict) -> bytes:
         wavs, sr = self._model.generate_voice_clone(
             text=[text],
             language=[language],
             voice_clone_prompt=self._prompt,
             **gen_kwargs,
         )
-
         buf = io.BytesIO()
         sf.write(buf, wavs[0], sr, format="WAV")
         return buf.getvalue()
 
     def on_unregister(self) -> None:
+        logger.info("卸载 Qwen3-TTS 模型")
         if self._model is not None:
             del self._model
             self._model = None

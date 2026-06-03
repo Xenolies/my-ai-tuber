@@ -8,10 +8,14 @@
 """
 from __future__ import annotations
 
+import logging
+
 from abc import abstractmethod
 from typing import Any, Callable, TypedDict
 
 from ...core import BasePlugin, Message
+
+logger = logging.getLogger(__name__)
 
 
 class DanmakuEvent(TypedDict, total=False):
@@ -60,11 +64,13 @@ class BaseDanmaku(BasePlugin):
 
     @abstractmethod
     def start(self) -> None:
+        logger.info("弹幕源启动: %s", self.name)
         """连接弹幕服务器并开始接收。可能抛连接异常。"""
         ...
 
     @abstractmethod
     def stop(self) -> None:
+        logger.info("弹幕源停止: %s", self.name)
         """断开连接、停止后台线程。需保证可重复调用。"""
         ...
 

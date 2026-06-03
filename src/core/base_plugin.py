@@ -1,9 +1,12 @@
 """插件基类。所有 kind 的基类（BaseLLM/BaseTTS/...）都继承自这里。"""
 from __future__ import annotations
 
+import logging
 from abc import ABC, abstractmethod
 
 from .message import Message
+
+logger = logging.getLogger(__name__)
 
 
 class BasePlugin(ABC):
@@ -28,6 +31,7 @@ class BasePlugin(ABC):
             raise ValueError(f"{type(self).__name__} 必须指定 name")
         # PluginManager.register 时回填，便于插件之间通过 manager 互相调用
         self._manager = None
+        logger.debug("插件初始化: %s", self.name)
 
     @property
     def manager(self):
@@ -36,11 +40,11 @@ class BasePlugin(ABC):
 
     def on_register(self) -> None:
         """注册完成钩子：建立外部连接、启动后台线程等。默认 no-op。"""
-        pass
+        logger.info("插件注册完成: %s", self.name)
 
     def on_unregister(self) -> None:
         """注销前钩子：关闭连接、停止线程等。默认 no-op。"""
-        pass
+        logger.info("插件注销: %s", self.name)
 
     @abstractmethod
     def handle(self, msg: Message) -> Message:

@@ -4,6 +4,8 @@
 """
 from __future__ import annotations
 
+import logging
+
 from typing import Any, Literal
 
 from fastapi import APIRouter
@@ -25,6 +27,8 @@ from ..deps import (
     save_monologue_config,
     save_persona_config,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/config", tags=["配置管理"])
 
@@ -127,6 +131,7 @@ _ASR_CLASS_TO_IMPL = {v: k for k, v in _ASR_IMPL_TO_CLASS.items()}
 
 @router.get("/llm", response_model=LLMConfigModel)
 async def get_llm():
+    logger.debug("GET /config/llm")
     return get_llm_config()
 
 
@@ -141,6 +146,7 @@ async def update_llm(cfg: LLMConfigModel):
 
 @router.get("/persona", response_model=PersonaConfigModel)
 async def get_persona():
+    logger.debug("GET /config/persona")
     return get_persona_config()
 
 
@@ -155,6 +161,7 @@ async def update_persona(cfg: PersonaConfigModel):
 
 @router.get("/danmaku", response_model=DanmakuConfigModel)
 async def get_danmaku():
+    logger.debug("GET /config/danmaku")
     return get_danmaku_config()
 
 
@@ -169,6 +176,7 @@ async def update_danmaku(cfg: DanmakuConfigModel):
 
 @router.get("/live", response_model=LiveConfigModel)
 async def get_live():
+    logger.debug("GET /config/live")
     return get_live_section()
 
 
@@ -183,6 +191,7 @@ async def update_live(cfg: LiveConfigModel):
 
 @router.get("/monologue", response_model=MonologueConfigModel)
 async def get_monologue():
+    logger.debug("GET /config/monologue")
     return get_monologue_config()
 
 
@@ -197,6 +206,7 @@ async def update_monologue(cfg: MonologueConfigModel):
 
 @router.get("/memory", response_model=MemoryConfigModel)
 async def get_memory():
+    logger.debug("GET /config/memory")
     return get_memory_config()
 
 
@@ -211,6 +221,7 @@ async def update_memory(cfg: MemoryConfigModel):
 
 @router.get("/asr", response_model=ASRConfigModel)
 async def get_asr():
+    logger.debug("GET /config/asr")
     """返回当前 ASR 段，按 class 反查 impl 标识。"""
     raw = get_asr_config()
     cls = raw.get("class", "")

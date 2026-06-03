@@ -16,10 +16,14 @@ kind 字段语义：
 """
 from __future__ import annotations
 
+import logging
+
 from abc import abstractmethod
 from typing import Any
 
 from ...core import BasePlugin, Message
+
+logger = logging.getLogger(__name__)
 
 
 class BaseMemory(BasePlugin):
@@ -65,6 +69,7 @@ class BaseMemory(BasePlugin):
         ...
 
     def handle(self, msg: Message) -> Message:
+        logger.debug("Memory handle %s", msg.type)
         if msg.type == "memory.store":
             p = msg.payload or {}
             content = p.get("content", "")

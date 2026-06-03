@@ -5,6 +5,8 @@ edge-tts 是基于 Edge 浏览器朗读功能的免费 TTS 库，免 API key、�
 """
 from __future__ import annotations
 
+import logging
+
 import asyncio
 import queue
 from concurrent.futures import ThreadPoolExecutor
@@ -13,6 +15,8 @@ from typing import Iterator
 import edge_tts
 
 from .base import BaseTTS, split_sentences
+
+logger = logging.getLogger(__name__)
 
 # 流式合成 worker 线程拿不到东西可以退出的哨兵
 _END = object()
@@ -62,11 +66,14 @@ class EdgeTTS(BaseTTS):
 
     def synthesize(self, text: str, **kwargs) -> bytes:
         voice = kwargs.get("voice", self.voice)
+        logger.debug("EdgeTTS 合成: voice=%s text=%.50s...", voice, text)
+        voice = kwargs.get("voice", self.voice)
         rate = kwargs.get("rate", self.rate)
         volume = kwargs.get("volume", self.volume)
         future = self._executor.submit(self._run_in_new_loop, text, voice, rate, volume)
         return future.result()
 
     def on_unregister(self) -> None:
+        logger.info("EdgeTTS 线程池关闭")
         # wait=False：进程退出时不阻塞，未完成的合成会被丢弃
         self._executor.shutdown(wait=False)

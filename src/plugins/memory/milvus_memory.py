@@ -1,11 +1,13 @@
-"""Milvus Lite + 本地小模型的长期记忆实现。
+"""Milvus 长期记忆实现。
 
 设计要点：
-  - 后端：MilvusClient(uri=db_path)，单文件 SQLite-like 存储，无外部依赖
-  - embedder：BGE-small（或同类）BasePlugin 外的工具类，存储维度由 embed_dim 决定
+  - 后端：MilvusClient，支持本地文件（Milvus Lite）、远程服务器（Docker/K8s）、
+    Zilliz Cloud 三种模式
+  - embedder：支持本地 sentence-transformers 模型（local）或远程 OpenAI 兼容
+    Embedding API（remote，如 DeepSeek / OpenAI）
   - summarizer：可选，lazy load；turn 类入库前过一道摘要，manual/auto_pick 直接入库
-  - 并发：所有 store/recall 走单 Lock 串行（Milvus Lite 不耐并发）
-  - 启动维度检查：collection 已存在但维度与配置 mismatch 时直接抛错提示手删 db
+  - 并发：所有 store/recall 走单 Lock 串行
+  - 启动维度检查：collection 已存在但维度与配置 mismatch 时直接抛错
 """
 from __future__ import annotations
 
@@ -15,7 +17,7 @@ import time
 from typing import Any
 
 from .base import BaseMemory
-from .embedder import LocalEmbedder
+from .embedder import LocalEmbedder, PymilvusEmbedder, RemoteEmbedder
 from .summarizer import LocalSummarizer
 
 logger = logging.getLogger(__name__)
@@ -27,12 +29,21 @@ class MilvusMemory(BaseMemory):
     def __init__(
         self,
         db_path: str = "./data/memory.db",
+        uri: str | None = None,
+        token: str | None = None,
+        consistency_level: str = "Bounded",
         collection: str = "long_term",
+        # Embedder 配置
+        embed_backend: str = "local",
         embed_model_path: str | None = None,
         embed_model_repo: str | None = None,
         embed_cache_dir: str | None = None,
         embed_dim: int = 512,
         embed_device: str = "cpu",
+        embed_api_base: str | None = None,
+        embed_api_key: str | None = None,
+        embed_api_model: str = "deepseek-chat",
+        # Summarizer 配置
         summarize_enabled: bool = True,
         summarizer_model_path: str | None = None,
         summarizer_model_repo: str | None = None,
@@ -44,9 +55,14 @@ class MilvusMemory(BaseMemory):
         name: str | None = None,
     ) -> None:
         super().__init__(name)
-        self._db_path = db_path
+        # uri 优先于 db_path；uri 填远程地址则走 Milvus 服务器模式
+        self._uri = uri if uri else db_path
+        self._token = token
+        self._is_remote = bool(uri and uri.startswith(("http://", "https://")))
+        self._consistency_level = consistency_level
         self._collection = collection
         self._embed_dim = int(embed_dim)
+        self._embed_backend = embed_backend
         # summarize 启用条件：开关打开 + 至少配了 path 或 repo 之一
         self._summarize_enabled = bool(summarize_enabled) and bool(
             summarizer_model_path or summarizer_model_repo
@@ -54,12 +70,24 @@ class MilvusMemory(BaseMemory):
         self._summary_min_chars = int(summary_min_chars)
         self._max_content_chars = int(max_content_chars)
 
-        self._embedder = LocalEmbedder(
-            model_path=embed_model_path,
-            model_repo=embed_model_repo,
-            cache_dir=embed_cache_dir,
-            device=embed_device,
-        )
+        if embed_backend == "remote":
+            if not embed_api_base or not embed_api_key:
+                raise ValueError(
+                    "embed_backend=remote 必须提供 embed_api_base 和 embed_api_key"
+                )
+            self._embedder = RemoteEmbedder(
+                api_base=embed_api_base,
+                api_key=embed_api_key,
+                model=embed_api_model,
+            )
+        else:
+            self._embedder = LocalEmbedder(
+                model_path=embed_model_path,
+                model_repo=embed_model_repo,
+                cache_dir=embed_cache_dir,
+                device=embed_device,
+            )
+
         self._summarizer: LocalSummarizer | None = None
         if self._summarize_enabled:
             self._summarizer = LocalSummarizer(
@@ -71,15 +99,19 @@ class MilvusMemory(BaseMemory):
             )
 
         self._client = None
-        self._lock = threading.Lock()  # Milvus Lite 单进程串行化
+        self._lock = threading.Lock()
 
     # ---- 生命周期 ----
 
     def on_register(self) -> None:
-        """打开 Milvus Lite 文件 + 建 collection + 加载 embedder。
+        """打开 Milvus 连接 + 建 collection + 加载 embedder。
 
         summarizer 故意不在这里 load——它体积大、加载慢，lazy 到首次用时再加载，
         避免阻塞 uvicorn 启动。
+
+        连接模式：
+          - 本地文件（uri 不含协议头）→ Milvus Lite，自动建目录
+          - 远程服务器（http/https）→ MilvusClient 直连，可选 token 鉴权（Zilliz Cloud）
         """
         try:
             from pymilvus import DataType, MilvusClient
@@ -89,11 +121,12 @@ class MilvusMemory(BaseMemory):
                 "请 pip install -r requirements.txt"
             ) from e
 
-        import os
-        # 自动建上层目录，避免 "./data/memory.db" 因 ./data 不存在直接失败
-        db_dir = os.path.dirname(os.path.abspath(self._db_path))
-        if db_dir:
-            os.makedirs(db_dir, exist_ok=True)
+        # 本地文件模式：自动建上层目录
+        if not self._is_remote:
+            import os
+            db_dir = os.path.dirname(os.path.abspath(self._uri))
+            if db_dir:
+                os.makedirs(db_dir, exist_ok=True)
 
         self._embedder.load()
         if self._embedder.dim and self._embedder.dim != self._embed_dim:
@@ -103,7 +136,12 @@ class MilvusMemory(BaseMemory):
             )
             self._embed_dim = self._embedder.dim
 
-        client = MilvusClient(uri=self._db_path)
+        # 连接：远程模式传 token，本地模式只传 uri
+        client_kwargs: dict = {"uri": self._uri}
+        if self._token:
+            client_kwargs["token"] = self._token
+        client = MilvusClient(**client_kwargs)
+
         if not client.has_collection(collection_name=self._collection):
             schema = client.create_schema(auto_id=True, enable_dynamic_field=False)
             schema.add_field("id", DataType.INT64, is_primary=True)
@@ -116,14 +154,16 @@ class MilvusMemory(BaseMemory):
             index_params.add_index(
                 field_name="embedding",
                 index_type="AUTOINDEX",
-                metric_type="IP",  # 归一化后的 IP 等价于 cosine
+                metric_type="IP",
             )
             client.create_collection(
                 collection_name=self._collection,
                 schema=schema,
                 index_params=index_params,
+                consistency_level=self._consistency_level,
             )
-            logger.info("[memory] 已建 collection=%s dim=%d", self._collection, self._embed_dim)
+            logger.info("[memory] 已建 collection=%s dim=%d consistency=%s",
+                        self._collection, self._embed_dim, self._consistency_level)
         else:
             # 维度漂移检测：用户改了 embed_model_path 但旧库还在
             try:
@@ -137,7 +177,7 @@ class MilvusMemory(BaseMemory):
                             raise RuntimeError(
                                 f"Milvus collection {self._collection!r} 已存在但维度"
                                 f"={existing_dim} 与当前 embed_dim={self._embed_dim} 不一致；"
-                                f"请手动删除 {self._db_path} 后重启"
+                                f"请手动删除后重启"
                             )
                         break
             except RuntimeError:
@@ -145,15 +185,17 @@ class MilvusMemory(BaseMemory):
             except Exception as e:
                 logger.debug("[memory] 跳过维度检查: %s", e)
 
-        # 新版 pymilvus 默认 collection 是 released 状态，search/query 前必须 load
-        try:
-            client.load_collection(collection_name=self._collection)
-        except Exception as e:
-            logger.warning("[memory] load_collection 失败: %s", e)
+        # 本地模式需显式 load；远程服务端自行管理
+        if not self._is_remote:
+            try:
+                client.load_collection(collection_name=self._collection)
+            except Exception as e:
+                logger.warning("[memory] load_collection 失败: %s", e)
 
         self._client = client
-        logger.info("[memory] MilvusMemory 就绪 db=%s collection=%s",
-                    self._db_path, self._collection)
+        mode = "remote" if self._is_remote else "lite"
+        logger.info("[memory] MilvusMemory 就绪 mode=%s uri=%s collection=%s",
+                    mode, self._uri, self._collection)
 
     def on_unregister(self) -> None:
         if self._client is not None:
@@ -421,9 +463,12 @@ class MilvusMemory(BaseMemory):
 
     def status(self) -> dict[str, Any]:
         return {
-            "db_path": self._db_path,
+            "uri": self._uri,
+            "mode": "remote" if self._is_remote else "lite",
             "collection": self._collection,
             "embed_dim": self._embed_dim,
+            "embed_backend": self._embed_backend,
+            "consistency_level": self._consistency_level,
             "summarize_enabled": self._summarize_enabled,
             "ready": self._client is not None,
         }

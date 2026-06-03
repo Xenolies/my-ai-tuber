@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -21,6 +22,8 @@ from ..core.logging_setup import setup_logging
 from .deps import init_plugin_manager, shutdown
 from .routers import chat, config, devices, live, memory, monologue, pipeline, plugins, vts
 
+logger = logging.getLogger(__name__)
+
 setup_logging()
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
@@ -31,10 +34,12 @@ ADMIN_DIR = WEB_DIR / "admin"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """应用生命周期：启动时装配插件 + LiveSession；退出时停掉直播。"""
+    logger.info("应用启动，装配插件...")
     init_plugin_manager()
     try:
         yield
     finally:
+        logger.info("应用关闭，释放资源...")
         shutdown()
 
 

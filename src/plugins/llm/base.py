@@ -1,10 +1,14 @@
 """LLM 插件基类。消息：``llm.chat`` / ``llm.chat.stream`` → ``llm.reply``。"""
 from __future__ import annotations
 
+import logging
+
 from abc import abstractmethod
 from typing import Iterator
 
 from ...core import BasePlugin, Message
+
+logger = logging.getLogger(__name__)
 
 
 class BaseLLM(BasePlugin):
@@ -29,6 +33,7 @@ class BaseLLM(BasePlugin):
         yield self.chat(prompt, **kwargs)
 
     def handle(self, msg: Message) -> Message:
+        logger.debug("LLM handle %s", msg.type)
         """路由 llm.chat / llm.chat.stream；其他类型抛 ValueError。"""
         kwargs = msg.meta.get("kwargs") or {}
         if msg.type == "llm.chat":

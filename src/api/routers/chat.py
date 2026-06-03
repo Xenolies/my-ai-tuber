@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
 
@@ -14,6 +15,8 @@ from pydantic import BaseModel
 from src.core import Message
 from src.plugins.tts.base import split_sentences
 from ..deps import first_plugin_of, get_pm, safe_first
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/chat", tags=["对话"])
 
@@ -75,6 +78,7 @@ def _run_filter(pm, text: str) -> tuple[str, list[dict]]:
 async def chat(req: ChatRequest):
     """同步对话：等 LLM 整段回复，再走 filter 提取标签。"""
     pm = get_pm()
+    logger.info("POST /chat 同步对话: %.50s...", req.message)
     messages = _build_messages(pm, req.message, req.history)
     llm_msg = Message(
         type="llm.chat",
@@ -101,6 +105,7 @@ async def chat_stream(req: ChatRequest):
     这样前端可以边收边渲染表情切换 + 字幕。
     """
     pm = get_pm()
+    logger.info("POST /chat/stream 流式对话: %.50s...", req.message)
     llm_target = safe_first(pm, "llm")
     messages = _build_messages(pm, req.message, req.history)
 
@@ -248,15 +253,17 @@ async def chat_stream_tts(req: ChatRequest):
 
     def on_delta(delta: str) -> None:
         nonlocal text_buffer
-        # 1) 情绪标签 + 文本增量
+        # 1) 情绪标签 + 文本增量；同时收集纯文本用于 TTS
         if streamer is None:
             emit({"type": "text", "delta": delta})
+            text_buffer += delta
         else:
             for ev in streamer.feed(delta):
                 emit(ev.to_dict())
+                if ev.type == "text" and ev.text:
+                    text_buffer += ev.text
 
-        # 2) 按句边界触发 TTS
-        text_buffer += delta
+        # 2) 按句边界触发 TTS（只用 streamer 过滤后的纯文本）
         complete, text_buffer = _pop_complete_sentences(text_buffer)
         for sent in complete:
             tts_executor.submit(_synthesize_and_emit, sent)
