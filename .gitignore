@@ -79,3 +79,5 @@ output/
 /models/summarizer/._____temp/
 /models/summarizer/Qwen/
 /models/tts/Qwen3-TTS-12Hz-1.7B-Base/
+/docs/VTubeStudio-master/
+/models/asr_fast_whisper/.mdl

@@ -41,6 +41,8 @@
       <excludeFolder url="file://$MODULE_DIR$/models/summarizer/._____temp" />
       <excludeFolder url="file://$MODULE_DIR$/models/summarizer/.lock" />
       <excludeFolder url="file://$MODULE_DIR$/models/summarizer/Qwen" />
+      <excludeFolder url="file://$MODULE_DIR$/docs/VTubeStudio-master" />
+      <excludeFolder url="file://$MODULE_DIR$/models/tts/Qwen3-TTS-12Hz-1.7B-Base" />
     </content>
     <orderEntry type="inheritedJdk" />
     <orderEntry type="sourceFolder" forTests="false" />
