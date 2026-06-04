@@ -87,7 +87,12 @@ class LiveSession:
         self._pm = pm
         # 延迟导入避免循环依赖（live_session → motion_generator → core）
         from ..plugins.vts.motion_generator import MotionGenerator as MG
-        self._motion_gen = MG(pm)
+        vts_name = _first_of(pm, "vts")
+        vtube_cfg_path = ""
+        if vts_name:
+            vts_plugin = pm.get(vts_name)
+            vtube_cfg_path = getattr(vts_plugin, "vtube_config_path", "") or ""
+        self._motion_gen = MG(pm, vtube_config_path=vtube_cfg_path)
         self._system_prompt = system_prompt
         # sounddevice 设备选择：字符串子串匹配 / 索引 / None=系统默认
         # 纯数字字符串归一化为 int：sounddevice 对 str 按设备名子串匹配，对 int 按索引；
@@ -160,6 +165,7 @@ class LiveSession:
         return {
             "running": self._running.is_set(),
             "source": self._source,
+            "queue_size": self._queue.qsize(),
             "asr_available": self._asr_supports_push(),
             "danmaku_available": _first_of(self._pm, "danmaku") is not None,
             "monologue_running": self._mono_running.is_set(),
@@ -392,6 +398,40 @@ class LiveSession:
         except Exception:
             logger.warning("live session 队列已满，丢弃: %s", item)
 
+    def inject_text(self, text: str, user: str = "管理员") -> None:
+        """管理后台手动注入文本，以 admin 身份走完整流水线。
+
+        与 ASR 输入等价，但来源标记为 ``admin_inject``，方便日志区分。
+        若 worker 线程在跑（live session 已启动），走队列；
+        否则直接起一个临时线程跑 _process_one，不必等 start。
+        """
+        if not text or not text.strip():
+            return
+        item = {
+            "source": "admin_inject",
+            "user": user,
+            "text": text.strip(),
+            "role": Role.ADMIN.name.lower(),
+        }
+        self._recent_inputs.append(item)
+        if self._running.is_set():
+            # worker 在跑，走正常队列
+            self._enqueue(item)
+        else:
+            # worker 没跑，起临时线程直接处理
+            t = threading.Thread(
+                target=self._inject_worker, args=(item,),
+                name="live-inject", daemon=True,
+            )
+            t.start()
+
+    def _inject_worker(self, item: dict) -> None:
+        """临时线程：处理单条注入文本（worker 未运行时使用）。"""
+        try:
+            self._process_one(item)
+        except Exception as e:
+            logger.exception("[inject] 处理注入文本失败: %s", e)
+
     # ---- worker 线程 ----
 
     def _worker_main(self) -> None:
@@ -431,6 +471,10 @@ class LiveSession:
         llm_name = _first_of(pm, "llm")
         if llm_name is None:
             return
+
+        # 0) 长期记忆：在 LLM 调用前同步召回，确保当前轮就能用到相关记忆
+        if self._memory_enabled:
+            self._refresh_memory_cache(prompt)
 
         # 1) LLM 生成（非流式：直播场景对首 token 不敏感，整段拿到再 TTS 反而连贯）
         messages = self._build_messages(prompt)
@@ -488,7 +532,7 @@ class LiveSession:
         self._last_activity_ts = time.monotonic()
         self._next_idle_threshold = self._roll_idle_threshold()
 
-        # 5) 长期记忆：写入 + 刷新召回缓存。
+        # 5) 长期记忆：写入。召回已在 LLM 调用前同步完成，此处只做写入。
         # 所有动作都走后台线程，主路径不阻塞；插件没注册时方法自身会 no-op。
         self._emit_memory_store_turn(item, prompt, clean_text)
         # 用户明确要求记忆时，额外存一条 manual 记录（不经 summarizer 过滤）
@@ -500,8 +544,6 @@ class LiveSession:
             logger.info("[live] 检测到显式记忆指令，已写入 manual 记录")
         if self._memory_auto_pick_enabled:
             self._emit_memory_auto_pick(prompt, clean_text)
-        if self._memory_refresh_on_turn:
-            self._refresh_memory_cache_async(prompt)
 
         logger.info("[live] 一条处理完成 user=%s", item.get("user"))
 
@@ -715,7 +757,8 @@ class LiveSession:
                 role = Role[role_name.upper()]
             except KeyError:
                 role = Role.USER
-            tag = f"[弹幕·{role.label}]" if role != Role.USER else "[弹幕]"
+            _ROLE_LABELS = {Role.ADMIN: "管理员", Role.GUARD: "舰长", Role.SC: "SC"}
+            tag = f"[弹幕·{_ROLE_LABELS.get(role, role.name)}]" if role != Role.USER else "[弹幕]"
             return f"{tag} {user}: {item['text']}"
         return item["text"]
 
@@ -827,12 +870,7 @@ class LiveSession:
             return None
 
     def _drive_mouth(self, audio: bytes | None) -> None:
-        """口型同步占位。
-
-        当前方案：走虚拟声卡（VB-CABLE），VTS 用其自带的"麦克风口型同步"
-        从声卡输入实时驱动嘴巴；因此后端不需要推 VTS 参数。
-        若改用"后端推 MouthOpenY 参数"方案，在这里实现。
-        """
+        """口型同步由 VTS 自带麦克风同步驱动，后端不推参数。"""
         return
 
     def _resolve_output_device(self, sd) -> None:
@@ -937,7 +975,12 @@ class LiveSession:
         设备名称字符串匹配往往命中多个 host API（DirectSound/MME/WASAPI），
         某个 API 可能临时不可用（DirectSound -2004287478 是常见现象），
         此时不应直接静音，而应自动切到下一个候选。
+
+        WASAPI 共享模式不做自动重采样，若采样率不匹配会报 -9997；
+        此时尝试用 scipy/numpy 重采样到设备原生采样率后重试。
         """
+        import numpy as np
+
         candidates = list(self._audio_device_candidates)
         # 确保当前首选在候选列表首位
         current = self._audio_output_device
@@ -958,6 +1001,32 @@ class LiveSession:
                     self._audio_output_device = dev_idx
                 return
             except Exception as e:
+                err_str = str(e)
+                # WASAPI 采样率不匹配：尝试重采样后重试
+                if "sample rate" in err_str.lower() or "-9997" in err_str:
+                    try:
+                        dev_info = sd.query_devices(dev_idx)
+                        target_sr = int(dev_info["default_samplerate"])
+                        if target_sr != sr and target_sr > 0:
+                            ratio = target_sr / sr
+                            n_samples = int(len(data) * ratio)
+                            # 线性插值重采样（轻量，不需要 scipy）
+                            old_indices = np.linspace(0, len(data) - 1, n_samples)
+                            if data.ndim == 1:
+                                resampled = np.interp(old_indices, np.arange(len(data)), data).astype(np.float32)
+                            else:
+                                resampled = np.column_stack([
+                                    np.interp(old_indices, np.arange(len(data)), data[:, ch])
+                                    for ch in range(data.shape[1])
+                                ]).astype(np.float32)
+                            sd.play(resampled, target_sr, device=dev_idx)
+                            sd.wait()
+                            if dev_idx != current:
+                                self._audio_output_device = dev_idx
+                            logger.info("重采样播放成功: %dHz→%dHz device=%s", sr, target_sr, dev_idx)
+                            return
+                    except Exception as resample_err:
+                        logger.debug("重采样播放也失败 device=%s: %s", dev_idx, resample_err)
                 last_error = e
                 if i == 0:
                     logger.debug("首选音频设备 %s 失败，尝试降级候选: %s", dev_idx, e)

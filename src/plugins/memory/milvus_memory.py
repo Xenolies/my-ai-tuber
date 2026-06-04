@@ -207,6 +207,24 @@ class MilvusMemory(BaseMemory):
 
     # ---- 写入 / 召回 ----
 
+    _last_flush_ts: float = 0.0  # 类级别：上次成功 flush 的时间戳
+
+    def _safe_flush(self) -> None:
+        """节流 flush：距上次 flush 不到 1 秒则跳过，避免 Windows Milvus Lite 竞态。
+
+        Windows 的 os.rename 不支持原子覆盖（不像 POSIX），两个 flush 间隔过短
+        会撞到同一个 .tmp 文件。节流比重试更可靠——即使跳过 flush，读操作用
+        consistency_level="Strong" 仍能看到新数据。
+        """
+        now = time.perf_counter()
+        if now - self._last_flush_ts < 1.0:
+            return
+        try:
+            self._client.flush(collection_name=self._collection)
+            MilvusMemory._last_flush_ts = now
+        except Exception as e:
+            logger.debug("[memory] flush 跳过: %s", e)
+
     def store(self, content: str, kind: str = "turn", meta: dict | None = None) -> str:
         if self._client is None:
             return ""
@@ -272,6 +290,11 @@ class MilvusMemory(BaseMemory):
                 res = self._client.insert(
                     collection_name=self._collection, data=[row],
                 )
+                # 本地模式 flush 确保数据立即可搜索
+                # Windows 上并发 flush 可能因 os.rename 竞态报 WinError 183，
+                # 加重试兜底（底层只是 manifest.json 写入冲突，数据已 insert 成功）
+                if not self._is_remote:
+                    self._safe_flush()
             except Exception as e:
                 logger.warning("[memory] insert 失败: %s", e)
                 return ""
@@ -291,13 +314,17 @@ class MilvusMemory(BaseMemory):
             return []
         with self._lock:
             try:
-                res = self._client.search(
-                    collection_name=self._collection,
-                    data=[vec.tolist()],
-                    anns_field="embedding",
-                    limit=int(top_k),
-                    output_fields=["content", "kind", "ts", "source_user"],
-                )
+                # 本地模式用 Strong 一致性确保新写入的数据立即可搜索
+                search_kwargs: dict = {
+                    "collection_name": self._collection,
+                    "data": [vec.tolist()],
+                    "anns_field": "embedding",
+                    "limit": int(top_k),
+                    "output_fields": ["content", "kind", "ts", "source_user"],
+                }
+                if not self._is_remote:
+                    search_kwargs["consistency_level"] = "Strong"
+                res = self._client.search(**search_kwargs)
             except Exception as e:
                 logger.warning("[memory] search 失败: %s", e)
                 return []
@@ -341,12 +368,15 @@ class MilvusMemory(BaseMemory):
         with self._lock:
             try:
                 # Milvus Lite 不支持 ORDER BY，先 query 拿一批再内存排序
-                rows: list[dict] = self._client.query(
-                    collection_name=self._collection,
-                    filter="ts > 0",
-                    output_fields=["id", "content", "kind", "ts", "source_user"],
-                    limit=max(int(limit) * 4, 100),
-                )
+                query_kwargs: dict = {
+                    "collection_name": self._collection,
+                    "filter": "ts > 0",
+                    "output_fields": ["id", "content", "kind", "ts", "source_user"],
+                    "limit": max(int(limit) * 4, 100),
+                }
+                if not self._is_remote:
+                    query_kwargs["consistency_level"] = "Strong"
+                rows: list[dict] = self._client.query(**query_kwargs)
             except Exception as e:
                 logger.warning("[memory] list_recent 失败: %s", e)
                 return []
@@ -447,19 +477,25 @@ class MilvusMemory(BaseMemory):
             return False
         with self._lock:
             try:
-                res = self._client.delete(
+                # 先确认记录存在
+                rows = self._client.get(
                     collection_name=self._collection,
-                    filter=f"id == {int_id}",
+                    ids=[int_id],
+                )
+                if not rows:
+                    logger.info("[memory] delete 目标不存在 id=%s", memory_id)
+                    return False
+                # 用 ids 参数删除（Milvus Lite filter 删除的 delete_count 不可靠）
+                self._client.delete(
+                    collection_name=self._collection,
+                    ids=[int_id],
                 )
             except Exception as e:
                 logger.warning("[memory] delete 失败: %s", e)
                 return False
-        deleted = 0
-        if isinstance(res, dict):
-            deleted = int(res.get("delete_count", 0) or len(res.get("ids", []) or []))
-        logger.info("[memory] delete ok id=%s deleted=%d %.1fms",
-                    memory_id, deleted, (time.perf_counter() - t0) * 1000)
-        return deleted > 0
+        logger.info("[memory] delete ok id=%s %.1fms",
+                    memory_id, (time.perf_counter() - t0) * 1000)
+        return True
 
     def status(self) -> dict[str, Any]:
         return {

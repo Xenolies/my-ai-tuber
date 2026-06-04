@@ -60,15 +60,15 @@ class VTSPlugin(BaseVTS):
         plugin_developer: str = "Xenovox",
         poll_interval: float = 0.05,
         name: str | None = None,
+        vtube_config_path: str = "",
     ) -> None:
         super().__init__(name)
         self._host = host
         self._port = port
-        # plugin_name + plugin_developer 是 VTS 用于识别本插件的标识，
-        # 改名会导致用户被重新弹授权对话框
         self._plugin_name = plugin_name
         self._plugin_developer = plugin_developer
         self._poll_interval = poll_interval
+        self.vtube_config_path: str = vtube_config_path
 
         # 共享状态：追踪参数最新值（读多写少）
         self._latest_params: dict[str, float] = {}

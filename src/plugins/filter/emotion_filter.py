@@ -45,8 +45,8 @@ class EmotionEvent:
         return {"type": "text", "delta": self.text}
 
 
-# 标签格式：[非空非换行的内容]；不允许嵌套方括号
-_TAG_RE = re.compile(r"\[([^\[\]\n]+)\]")
+# 标签格式：[内容] 或 【内容】；不允许嵌套方括号
+_TAG_RE = re.compile(r"[\[【]([^\[\]【】\n]+)[\]】]")
 
 
 def _parse(text: str, allowed: set[str] | None) -> tuple[str, list[EmotionMark]]:
@@ -115,20 +115,38 @@ class EmotionStreamer:
         buf = self._buf
         n = len(buf)
         while i < n:
-            lb = buf.find("[", i)
-            if lb == -1:
+            # 查找最近的开括号（半角 [ 或全角 【）
+            lb_half = buf.find("[", i)
+            lb_full = buf.find("【", i)
+            if lb_half == -1 and lb_full == -1:
                 # 没有标签起始符，剩余全部当文本吐出
                 events.append(EmotionEvent(type="text", text=buf[i:]))
                 i = n
                 break
-            # 把 [ 前面的纯文本先吐出
+            # 选更靠前的那个
+            if lb_half == -1:
+                lb = lb_full
+                is_full = True
+            elif lb_full == -1:
+                lb = lb_half
+                is_full = False
+            else:
+                if lb_full < lb_half:
+                    lb = lb_full
+                    is_full = True
+                else:
+                    lb = lb_half
+                    is_full = False
+            # 把开括号前面的纯文本先吐出
             if lb > i:
                 events.append(EmotionEvent(type="text", text=buf[i:lb]))
-            rb = buf.find("]", lb + 1)
+            # 寻找对应的闭括号
+            close_char = "】" if is_full else "]"
+            rb = buf.find(close_char, lb + 1)
             if rb == -1:
                 # 标签未闭合
                 if final:
-                    # 流结束了也没等到 ]，把残片当文本吐出并清空缓冲
+                    # 流结束了也没等到闭括号，把残片当文本吐出并清空缓冲
                     events.append(EmotionEvent(type="text", text=buf[lb:]))
                     self._buf = ""
                     return events
@@ -144,8 +162,8 @@ class EmotionStreamer:
                 # 标签本身不进文本
             else:
                 # 不是合法 emotion，原样作为文本（保留 [...] 完整片段）
-                events.append(EmotionEvent(type="text", text=buf[lb:rb + 1]))
-            i = rb + 1
+                events.append(EmotionEvent(type="text", text=buf[lb:rb + len(close_char)]))
+            i = rb + len(close_char)
         self._buf = buf[i:]
         return events
 

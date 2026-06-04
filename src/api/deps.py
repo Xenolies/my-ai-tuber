@@ -208,6 +208,84 @@ def shutdown() -> None:
     logger.info("服务关闭完成")
 
 
+def reload() -> dict:
+    """热重载：重新读取配置文件，重建 PluginManager 和 LiveSession。
+
+    流程：
+      1) 停掉当前 monologue + live session
+      2) 卸载旧 PluginManager 中所有插件（触发 on_unregister 释放资源）
+      3) 重读 config.yaml + persona.yaml
+      4) 重建 PM + LiveSession
+      5) 若配置里 monologue.enabled=true 则自动拉起
+
+    返回新配置摘要。注意：正在排队的输入会丢失（队列清空）。
+    """
+    global _pm, _live
+    logger.info("[reload] 开始热重载配置...")
+
+    # 1) 停掉当前运行中的一切
+    if _live is not None:
+        try:
+            _live.stop_monologue()
+        except Exception as e:
+            logger.warning("[reload] 停止自言自语异常: %s", e)
+        try:
+            _live.stop()
+        except Exception as e:
+            logger.warning("[reload] 停止 LiveSession 异常: %s", e)
+
+    # 2) 卸载旧插件
+    if _pm is not None:
+        for name in list(_pm._plugins.keys()):
+            try:
+                _pm.unregister(name)
+            except Exception as e:
+                logger.warning("[reload] 卸载插件 %s 异常: %s", name, e)
+
+    # 3) 重建
+    config = get_full_config()
+    plugin_cfg = config.get("Plugin", {}) or {}
+    persona = get_persona_config()
+    _pm, system_prompt = build_plugin_manager(plugin_cfg, persona)
+
+    live_cfg = config.get("LiveSession", {}) or {}
+    mono_cfg = config.get("Monologue", {}) or {}
+    mem_cfg = config.get("Memory", {}) or {}
+    history_turns = int(mem_cfg.get("history_turns", live_cfg.get("history_turns", 6)))
+    memory_enabled = bool(mem_cfg.get("enabled", False)) and (
+        plugin_cfg.get("memory") is not None
+    )
+    _live = LiveSession(
+        _pm,
+        system_prompt=system_prompt,
+        audio_output_device=live_cfg.get("audio_output_device"),
+        monologue_enabled=bool(mono_cfg.get("enabled", False)),
+        monologue_idle_seconds=float(mono_cfg.get("idle_seconds", 30)),
+        monologue_jitter_seconds=float(mono_cfg.get("jitter_seconds", 10)),
+        monologue_history_size=int(mono_cfg.get("history_size", 3)),
+        history_turns=history_turns,
+        memory_enabled=memory_enabled,
+        memory_top_k=int(mem_cfg.get("recall_top_k", 5)),
+        memory_threshold=float(mem_cfg.get("recall_threshold", 0.6)),
+        memory_max_chars=int(mem_cfg.get("recall_max_chars", 600)),
+        memory_refresh_on_turn=bool(mem_cfg.get("recall_refresh_on_turn", True)),
+        memory_auto_pick_enabled=bool(mem_cfg.get("auto_pick_enabled", False)),
+    )
+
+    # 4) 自言自语自动拉起
+    if bool(mono_cfg.get("enabled", False)) and plugin_cfg.get("monologue") is not None:
+        try:
+            _live.start_monologue()
+        except Exception as e:
+            logger.warning("[reload] 自言自语自动启动失败: %s", e)
+
+    logger.info("[reload] 热重载完成")
+    return {
+        "plugins": list(_pm._plugins.keys()),
+        "monologue_running": _live._mono_running.is_set(),
+    }
+
+
 def first_plugin_of(pm: PluginManager, kind: str) -> str:
     """取该 kind 下"第一个"插件 name；没有时抛 RuntimeError。
 

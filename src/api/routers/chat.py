@@ -313,25 +313,28 @@ async def chat_stream_tts(req: ChatRequest):
     task = asyncio.create_task(asyncio.to_thread(runner))
 
     async def gen():
-        while True:
-            item = await queue.get()
-            if item is _SENTINEL:
-                break
-            yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
         try:
-            reply = await task
-        except Exception as e:
-            err = {"type": "error", "message": f"{type(e).__name__}: {e}"}
-            yield f"data: {json.dumps(err, ensure_ascii=False)}\n\n"
-            return
-        clean_text, marks = await asyncio.to_thread(_run_filter, pm, reply)
-        done = {
-            "type": "done",
-            "reply": reply,
-            "clean_text": clean_text,
-            "emotions": marks,
-        }
-        yield f"data: {json.dumps(done, ensure_ascii=False)}\n\n"
+            while True:
+                item = await queue.get()
+                if item is _SENTINEL:
+                    break
+                yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
+            try:
+                reply = await task
+            except Exception as e:
+                err = {"type": "error", "message": f"{type(e).__name__}: {e}"}
+                yield f"data: {json.dumps(err, ensure_ascii=False)}\n\n"
+                return
+            clean_text, marks = await asyncio.to_thread(_run_filter, pm, reply)
+            done = {
+                "type": "done",
+                "reply": reply,
+                "clean_text": clean_text,
+                "emotions": marks,
+            }
+            yield f"data: {json.dumps(done, ensure_ascii=False)}\n\n"
+        finally:
+            tts_executor.shutdown(wait=False)
 
     return StreamingResponse(
         gen(),

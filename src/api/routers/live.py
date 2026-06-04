@@ -4,8 +4,8 @@ LiveSession 实例在 lifespan 已构造好（未启动）；这里只是薄薄�
 """
 from __future__ import annotations
 
+import asyncio
 import logging
-
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
@@ -19,24 +19,44 @@ router = APIRouter(prefix="/live", tags=["直播"])
 
 
 class StartRequest(BaseModel):
-    # None = 自动选源（ASR 优先，回退弹幕）
     source: Literal["asr", "danmaku"] | None = None
 
 
+class InjectRequest(BaseModel):
+    """管理员从后台手动注入文本（更正 ASR / 直接文字对话）。"""
+    text: str
+    user: str = "管理员"
+
+
 @router.post("/start")
-def start(req: StartRequest):
+async def start(req: StartRequest):
     logger.info("POST /live/start source=%s", req.source)
     try:
-        return get_live().start(req.source)
+        return await asyncio.to_thread(get_live().start, req.source)
     except RuntimeError as e:
-        # 输入源不可用（如未注册弹幕插件、ASR 不支持推送）翻译成 400
         raise HTTPException(status_code=400, detail=str(e))
 
 
 @router.post("/stop")
-def stop():
+async def stop():
     logger.info("POST /live/stop")
-    return get_live().stop()
+    return await asyncio.to_thread(get_live().stop)
+
+
+@router.post("/inject")
+async def inject(req: InjectRequest):
+    """管理员从后台注入文本，走完整 live 流水线（LLM→TTS→播放）。
+
+    不要求 live session 已启动——只要 worker 在跑就能处理；
+    若未启动则临时塞入队列，等下次 start 时处理。
+    """
+    text = req.text.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="文本不能为空")
+    logger.info("POST /live/inject user=%s text=%s", req.user, text[:60])
+    live = get_live()
+    live.inject_text(text, user=req.user)
+    return {"ok": True, "text": text}
 
 
 @router.get("/status")

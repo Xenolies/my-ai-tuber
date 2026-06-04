@@ -47,14 +47,14 @@ ALIAS_TO_PARAM: dict[str, str] = {
     "mo":  "ParamMouthOpenY",
     # 脸颊
     "chk": "ParamCheek",
-    # 头部角度
-    "ax":  "ParamAngleX",
-    "ay":  "ParamAngleY",
-    "az":  "ParamAngleZ",
-    # 身体角度
-    "bx":  "ParamBodyAngleX",
-    "by":  "ParamBodyAngleY",
-    "bz":  "ParamBodyAngleZ",
+    # 头部角度（Face Rotation）
+    "ax":  "ParamAngleX",       # Face Left/Right Rotation
+    "ay":  "ParamAngleY",       # Face Up/Down Rotation
+    "az":  "ParamAngleZ",       # Face Lean Rotation
+    # 身体角度（Body Rotation）
+    "bx":  "ParamBodyAngleX",   # Body Rotation X (左右倾)
+    "by":  "ParamBodyAngleY",   # Body Rotation Y (前后倾)
+    "bz":  "ParamBodyAngleZ",   # Body Rotation Z (扭转)
 }
 
 # 反向映射
@@ -66,21 +66,21 @@ ALIAS_DESCRIPTIONS: dict[str, str] = {
     "ero":  "右眼开度 [0,1]",
     "els":  "左眼微笑 [0,1]",
     "ers":  "右眼微笑 [0,1]",
-    "ebx":  "眼球水平 [-1,1]",
-    "eby":  "眼球垂直 [-1,1]",
-    "bly":  "左眉高度 [-1,1]",
-    "bry":  "右眉高度 [-1,1]",
-    "bls":  "左眉形态 [-1,1]",
-    "brs":  "右眉形态 [-1,1]",
-    "mf":   "嘴型 [-1,1]",
+    "ebx":  "眼球水平 [-1,1] 负=看左,正=看右",
+    "eby":  "眼球垂直 [-1,1] 负=看下,正=看上",
+    "bly":  "左眉高度 [-1,1] 负=皱眉,正=挑眉",
+    "bry":  "右眉高度 [-1,1] 负=皱眉,正=挑眉",
+    "bls":  "左眉形态 [-1,1] 负=八字眉,正=倒八字",
+    "brs":  "右眉形态 [-1,1] 负=八字眉,正=倒八字",
+    "mf":   "嘴型 [-1,1] 负=嘟嘴,正=微笑",
     "mo":   "嘴巴张开 [0,1]",
-    "chk":  "脸颊红晕 [0,1]",
-    "ax":   "头部X轴角度 [-30,30]",
-    "ay":   "头部Y轴角度 [-30,30]",
-    "az":   "头部Z轴角度 [-30,30]",
-    "bx":   "身体X轴角度 [-30,30]",
-    "by":   "身体Y轴角度 [-30,30]",
-    "bz":   "身体Z轴角度 [-30,30]",
+    "chk":  "脸颊红晕 [0,1] 害羞/开心时增大",
+    "ax":   "头部左右旋转 [-30,30] 负=向右转,正=向左转",
+    "ay":   "头部上下旋转 [-30,30] 负=低头,正=抬头",
+    "az":   "头部倾斜旋转 [-30,30] 负=右倾,正=左倾(歪头)",
+    "bx":   "身体左右倾 [-10,10] 负=右倾,正=左倾",
+    "by":   "身体前后倾 [-10,10] 负=后仰,正=前倾",
+    "bz":   "身体扭转 [-10,10] 负=右转,正=左转",
 }
 
 # 默认范围（VTS 不在线时的 fallback）
@@ -101,9 +101,9 @@ _DEFAULT_RANGES: dict[str, tuple[float, float, float]] = {
     "ParamAngleX":        (-30.0, 30.0, 0.0),
     "ParamAngleY":        (-30.0, 30.0, 0.0),
     "ParamAngleZ":        (-30.0, 30.0, 0.0),
-    "ParamBodyAngleX":    (-30.0, 30.0, 0.0),
-    "ParamBodyAngleY":    (-30.0, 30.0, 0.0),
-    "ParamBodyAngleZ":    (-30.0, 30.0, 0.0),
+    "ParamBodyAngleX":    (-10.0, 10.0, 0.0),
+    "ParamBodyAngleY":    (-10.0, 10.0, 0.0),
+    "ParamBodyAngleZ":    (-10.0, 10.0, 0.0),
 }
 
 # 嘴部参数 ID（TTS 口型同步场景需排除）
@@ -175,6 +175,7 @@ def load_vtube_parameters(vtube_json_path: str) -> dict:
             "ranges": {param_id: (min, max, default)},
             "aliases": {alias: param_id},
             "descriptions": {alias: "名称 [min,max]"},
+            "live2d_to_input": {OutputLive2D: Input},  # 注入时需要用 Input 名称
         }
     """
     with open(vtube_json_path, "r", encoding="utf-8") as f:
@@ -184,14 +185,17 @@ def load_vtube_parameters(vtube_json_path: str) -> dict:
     ranges: dict[str, tuple[float, float, float]] = {}
     aliases: dict[str, str] = {}
     descriptions: dict[str, str] = {}
+    live2d_to_input: dict[str, str] = {}  # OutputLive2D → Input（VTS inject 用）
 
     for p in param_settings:
         pid = p.get("OutputLive2D", "")
         if not pid:
             continue
+        input_name = p.get("Input", "")
         name = p.get("Name", "")
-        lo = float(p.get("OutputRangeLower", -30))
-        hi = float(p.get("OutputRangeUpper", 30))
+        # 用 InputRange（VTS inject 接受的追踪源值域），而非 OutputRange（Live2D 参数值域）
+        lo = float(p.get("InputRangeLower", -30))
+        hi = float(p.get("InputRangeUpper", 30))
         if lo > hi:
             lo, hi = hi, lo
         default = round((lo + hi) / 2.0, 4)
@@ -202,14 +206,17 @@ def load_vtube_parameters(vtube_json_path: str) -> dict:
         aliases[alias] = pid
         label = f"{name} [{lo:.1f},{hi:.1f}]" if name else f"[{lo:.1f},{hi:.1f}]"
         descriptions[alias] = label
+        if input_name:
+            live2d_to_input[pid] = input_name
 
     logger.info(
-        "[motion] 从 %s 加载了 %d 个模型参数 (预定义%d + 自动生成%d)",
+        "[motion] 从 %s 加载了 %d 个模型参数 (预定义%d + 自动生成%d, input映射%d)",
         vtube_json_path, len(ranges),
         sum(1 for pid in ranges if pid in PARAM_TO_ALIAS),
         sum(1 for pid in ranges if pid not in PARAM_TO_ALIAS),
+        len(live2d_to_input),
     )
-    return {"ranges": ranges, "aliases": aliases, "descriptions": descriptions}
+    return {"ranges": ranges, "aliases": aliases, "descriptions": descriptions, "live2d_to_input": live2d_to_input}
 
 
 # ============================================================
@@ -273,10 +280,13 @@ class MotionGenerator:
             self._vtube_ranges: dict[str, tuple[float, float, float]] = vtube_cfg["ranges"]
             self._vtube_aliases: dict[str, str] = vtube_cfg["aliases"]
             self._vtube_descriptions: dict[str, str] = vtube_cfg["descriptions"]
+            # OutputLive2D → Input 映射（注入 VTS 时需要用 Input 名称，不是 Live2D 参数名）
+            self._live2d_to_input: dict[str, str] = vtube_cfg["live2d_to_input"]
         else:
             self._vtube_ranges = {}
             self._vtube_aliases = {}
             self._vtube_descriptions = {}
+            self._live2d_to_input = {}
 
         logger.info(
             "[motion] MotionGenerator 初始化: exclude_mouth=%s, motion_boost=%.2f, "
@@ -288,6 +298,12 @@ class MotionGenerator:
         # 动作连贯性状态
         self._last_params: dict[str, float] = {}
         self._lock = threading.Lock()
+
+        # 持续注入循环状态
+        self._inject_stop: threading.Event | None = None
+        self._inject_thread: threading.Thread | None = None
+        self._inject_params: list[dict] = []
+        self._inject_vts_name: str = ""
 
         # 动态 VTS 参数缓存（从 Live2DParameterListRequest 拉取）
         # key = param_id, value = {"min", "max", "default"}
@@ -378,10 +394,11 @@ class MotionGenerator:
         return frames
 
     def inject_to_vts(self, frames: list[MotionFrame]) -> bool:
-        """将动作帧注入 VTS（取第一帧参数）。
+        """将动作帧注入 VTS，并持续循环推送直到下一次 inject 覆盖。
 
-        VTS 的 InjectParameterDataRequest 接受参数列表并做平滑过渡；
-        我们取首帧参数一次性注入，VTS 会自动插值。
+        VTS InjectParameterDataRequest 是"单帧覆盖"——不持续推就会被面部追踪
+        数据在下一帧覆盖回去。faceFound=False 告诉 VTS 本帧没有摄像头数据，
+        完全使用注入值，配合持续循环才能让表情保持。
         """
         if not frames:
             return False
@@ -393,20 +410,53 @@ class MotionGenerator:
         if not params:
             return False
 
-        try:
-            self._pm.dispatch(Message(
-                type="vts.inject_params",
-                payload={"params": params, "mode": "add", "face_found": True},
-                source="motion_generator",
-                target=vts_name,
-            ))
-            return True
-        except Exception as e:
-            logger.warning("[motion] VTS 参数注入失败: %s", e)
-            return False
+        # 停掉旧的注入循环
+        self._stop_inject_loop()
+
+        self._inject_params = params
+        self._inject_vts_name = vts_name
+        self._inject_stop = threading.Event()
+
+        def _loop(stop: threading.Event, vts: str, p: list) -> None:
+            while not stop.is_set():
+                try:
+                    self._pm.dispatch(Message(
+                        type="vts.inject_params",
+                        payload={"params": p, "mode": "set", "face_found": False},
+                        source="motion_generator",
+                        target=vts,
+                    ))
+                except KeyError:
+                    # 插件已被卸载（热重载），静默退出注入循环
+                    logger.debug("[motion] VTS 插件 %s 已不存在，注入循环退出", vts)
+                    return
+                except Exception as e:
+                    logger.warning("[motion] VTS 参数注入失败: %s", e)
+                stop.wait(0.05)  # 20 fps
+
+        self._inject_thread = threading.Thread(
+            target=_loop,
+            args=(self._inject_stop, vts_name, params),
+            daemon=True,
+            name="vts-inject-loop",
+        )
+        self._inject_thread.start()
+        return True
+
+    def stop_inject_loop(self) -> None:
+        """停止持续注入循环（角色切换 / 直播停止时调用）。"""
+        self._stop_inject_loop()
+
+    def _stop_inject_loop(self) -> None:
+        stop = getattr(self, "_inject_stop", None)
+        if stop is not None:
+            stop.set()
+        self._inject_stop = None
+        self._inject_thread = None
 
     def reset_state(self) -> None:
         """重置连贯性状态（角色切换时调用）。"""
+        self._stop_inject_loop()
         with self._lock:
             self._last_params.clear()
         logger.info("[motion] 状态已重置")
@@ -572,23 +622,32 @@ class MotionGenerator:
 {param_descriptions}
 
 输出格式（单帧 JSON）：
-{{"duration": 1500, "params": {{"ax": 15, "ay": -5, "els": 1}}}}
+{{"duration": 1500, "params": {{"ax": 15, "ay": -5, "az": 3, "bx": 2, "by": 1, "els": 1, "chk": 0.5}}}}
 
 规则：
 1. 使用参数别名输出（如 ax 代替 ParamAngleX），duration 单位为 ms
-2. 参数组合要自然且丰富——尤其眼睛（elo/ero/els/ers/ebx/eby）、眉毛（bly/bry/bls/brs）、
-   头部角度（ax/ay/az）要组合变化，避免单一参数主导，动作幅度要明显
+2. 参数组合要自然且丰富——面部（眼/眉/脸颊）+ 头部（ax/ay/az）+ 身体（bx/by/bz）三层联动，
+   避免只动面部不动头身，或只动头不动身体。动作幅度要明显但不夸张。
 3. {eye_rule}
 4. {joint_rule}
-5. 从回复文本推断真实情绪和意图来生成动作：
-   - 开心/惊讶 → 眼睛睁大（elo/ero 接近最大值）、眉毛上扬（bly/bry 正偏）
-   - 害羞/撒娇 → 脸颊红晕（chk 增大）、头微侧（ax/ay 小幅偏转）
-   - 悲伤/低落 → 眼睛半闭（elo/ero 中低值）、眉毛下拉（bly/bry 负偏）
-   - 生气/严厉 → 眉毛下压（bly/bry 负偏）、嘴型收紧（mf 负偏）
-   - 疑惑/思考 → 眼球偏转（ebx/eby）、歪头（az 偏转）
-   - 点头/附和 → ay 向上小幅摆动
-6. 前一个动作参数有助于保持连贯性——新动作的头部/眼睛/眉毛不要跟上次差太多
-7. 仅输出 JSON，不要解释"""
+5. 头部控制要点：
+   - ax（左右转头）：与视线方向配合，看左时 ax 正偏 + ebx 负偏
+   - ay（上下点头）：附和时小幅正偏（抬头），思考时小幅负偏（低头）
+   - az（歪头）：撒娇/疑惑时歪头 5~15 度，日常保持 -5~5 随机微动
+6. 身体控制要点：
+   - bx（左右倾）：跟随头部方向微倾，幅度约为 ax 的 1/3
+   - by（前后倾）：兴奋/好奇时前倾 2~5，放松/后退时后仰 -2~-5
+   - bz（扭转）：与 ax 同方向但幅度更小，增加自然感
+7. 从回复文本推断情绪来组合动作：
+   - 开心/惊讶 → 眼睛睁大 + 眉毛上扬 + 微笑 + 抬头(ay正) + 身体微前倾(by正)
+   - 害羞/撒娇 → 脸颊红晕 + 头微侧(az偏) + 低头(ay负) + 身体微缩(by负)
+   - 悲伤/低落 → 眼睛半闭 + 眉毛下拉 + 低头(ay负) + 身体微后仰
+   - 生气/严厉 → 眉毛下压 + 嘴型收紧 + 头微前倾(ay微正) + 身体前倾(by正)
+   - 疑惑/思考 → 眼球偏转 + 歪头(az偏) + 头微侧(ax偏)
+   - 点头/附和 → ay 在 5~15 间小幅变化 + 身体微前倾
+   - 兴奋/激动 → 大幅度表情 + 头部多方向小幅晃动 + 身体前倾
+8. 前一个动作参数有助于保持连贯性——新动作不要跟上次差太多，自然过渡
+9. 仅输出 JSON，不要解释"""
 
         if self._custom_prompt:
             base += f"\n\n【模型专属规则】\n{self._custom_prompt}"
@@ -812,10 +871,19 @@ class MotionGenerator:
 
         return validated
 
-    @staticmethod
-    def _prepare_vts_params(parameters: dict[str, float]) -> list[dict]:
-        """将参数字典转为 VTS InjectParameterDataRequest 格式。"""
+    def _prepare_vts_params(self, parameters: dict[str, float]) -> list[dict]:
+        """将 Live2D 参数字典转为 VTS InjectParameterDataRequest 格式。
+
+        VTS inject 用的是 Input 追踪源名称（如 FaceAngleX），不是 Live2D 参数名。
+        同一 Input 可能被多个 Live2D 参数共用（如 Brows 驱动眉高和眉形），
+        按 Input 去重，取所有共用该 Input 的 Live2D 参数值的均值。
+        """
+        # input_id → [value, ...]
+        buckets: dict[str, list[float]] = {}
+        for pid, v in parameters.items():
+            input_id = self._live2d_to_input.get(pid, pid)
+            buckets.setdefault(input_id, []).append(v)
         return [
-            {"id": pid, "value": round(v, 4)}
-            for pid, v in parameters.items()
+            {"id": iid, "value": round(sum(vals) / len(vals), 4)}
+            for iid, vals in buckets.items()
         ]

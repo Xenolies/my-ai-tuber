@@ -19,6 +19,7 @@ from ..deps import (
     get_memory_config,
     get_monologue_config,
     get_persona_config,
+    reload,
     save_asr_config,
     save_danmaku_config,
     save_live_section,
@@ -31,6 +32,20 @@ from ..deps import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/config", tags=["配置管理"])
+
+
+# ---------- 热重载 ----------
+
+@router.post("/reload")
+async def reload_config():
+    """热重载：重读 config.yaml + persona.yaml，重建 PM 和 LiveSession。
+
+    正在排队的输入会丢失；重载完成后 live session 需手动重新 start。
+    """
+    import asyncio
+    logger.info("POST /config/reload")
+    result = await asyncio.to_thread(reload)
+    return {"ok": True, **result}
 
 
 class LLMConfigModel(BaseModel):
@@ -144,17 +159,16 @@ async def update_llm(cfg: LLMConfigModel):
 
 # ---------- Persona ----------
 
-@router.get("/persona", response_model=PersonaConfigModel)
+@router.get("/persona")
 async def get_persona():
     logger.debug("GET /config/persona")
     return get_persona_config()
 
 
-@router.put("/persona", response_model=PersonaConfigModel)
-async def update_persona(cfg: PersonaConfigModel):
-    data = cfg.model_dump()
-    save_persona_config(data)
-    return data
+@router.put("/persona")
+async def update_persona(cfg: dict):
+    save_persona_config(cfg)
+    return cfg
 
 
 # ---------- Danmaku ----------

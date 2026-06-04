@@ -7,9 +7,14 @@
   <link rel="stylesheet" href="/admin-static/admin.css" />
 </head>
 <body>
+  <div id="toast-container"></div>
+
   <header id="topbar">
     <h1>管理后台</h1>
-    <span id="topbar-hint" class="topbar-hint"></span>
+    <div class="topbar-actions">
+      <button class="btn ghost" id="btn-reload-config" title="热重载：重读配置文件并重建插件，无需重启服务">🔄 重载配置</button>
+      <span id="topbar-hint" class="topbar-hint"></span>
+    </div>
   </header>
 
   <nav id="tabs">
@@ -60,6 +65,25 @@
           <span class="metric-label">能力</span>
           <span class="metric-value" id="metric-capability">——</span>
         </div>
+        <div class="metric">
+          <span class="metric-label">自言自语</span>
+          <span class="metric-value" id="metric-monologue">——</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">队列长度</span>
+          <span class="metric-value" id="metric-queue">——</span>
+        </div>
+      </div>
+
+      <div class="actions" style="margin: 0.5rem 0 1rem">
+        <button class="btn ghost" id="btn-mono-start">启动自言自语</button>
+        <button class="btn" id="btn-mono-stop">停止自言自语</button>
+      </div>
+
+      <h3 class="section-title">管理员输入</h3>
+      <div class="admin-inject">
+        <input type="text" id="inject-input" placeholder="输入文字与 LLM 对话，或更正 ASR 识别…" autocomplete="off" />
+        <button class="btn primary" id="btn-inject">发送</button>
       </div>
 
       <h3 class="section-title">最近输入</h3>
@@ -104,8 +128,10 @@
             </div>
           </div>
           <form id="form-live-cfg" class="form" autocomplete="off">
-            <label>TTS 输出设备（VB-CABLE 填 "CABLE Input"）
-              <input name="audio_output_device" type="text" placeholder="留空=系统默认扬声器" />
+            <label>TTS 输出设备
+              <select name="audio_output_device" id="sel-audio-output">
+                <option value="">系统默认扬声器</option>
+              </select>
             </label>
           </form>
           <p class="status" id="status-live-cfg"></p>
@@ -253,7 +279,7 @@
         <h2>已注册插件</h2>
         <button class="btn ghost" id="btn-reload-plugins">刷新</button>
       </div>
-      <ul id="plugin-list" class="entry-list"><li class="hint">加载中…</li></ul>
+      <div id="plugin-list"></div>
     </section>
 
     <!-- ========== LLM 配置 ========== -->
@@ -270,7 +296,10 @@
           <input name="api_base" type="text" placeholder="https://api.deepseek.com" />
         </label>
         <label>API Key
-          <input name="api_key" type="password" placeholder="sk-..." />
+          <div class="input-with-toggle">
+            <input name="api_key" type="password" placeholder="sk-..." />
+            <button type="button" class="toggle-vis" id="btn-toggle-apikey" title="显示/隐藏">👁</button>
+          </div>
         </label>
         <label>Model
           <input name="model" type="text" placeholder="deepseek-v4-pro" />
@@ -301,8 +330,12 @@
         <div class="actions">
           <button class="btn ghost" id="btn-reload-memory">刷新</button>
           <button class="btn primary" id="btn-add-memory">新增</button>
+          <button class="btn danger" id="btn-clear-memory">清空全部</button>
         </div>
       </div>
+
+      <!-- 统计条 -->
+      <div class="memory-stats" id="memory-stats"></div>
 
       <!-- 搜索 -->
       <div class="memory-search">
