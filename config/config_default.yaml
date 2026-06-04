@@ -18,7 +18,6 @@ Plugin:
     #   vad_aggressiveness: 2       # 0~3，越大越严
     #   silence_ms: 600             # 静音多少毫秒判定一句结束
     #   min_speech_ms: 300          # 一句最少要有这么多语音才转写
-    #
     #   # ---- 模型来源（model_path 与 model_repo 二选一，path 优先） ----
     #   #
     #   # model_repo: ModelScope 仓库 ID，格式 "{owner}/{repo}"
