@@ -1,6 +1,6 @@
 # 铃可 — LLM 驱动的 AI 虚拟主播系统
 
-基于**插件化架构**的对话/语音系统，支持 Live2D 前端展示、VTube Studio 动作控制、B 站直播弹幕接入、长期记忆等。LLM / ASR / TTS / Filter / Memory 等所有能力均以插件形式接入，由统一的 PluginManager 注册调度。
+基于**插件化架构**的对话/语音系统，支持 B 站直播弹幕接入、VTube Studio 动作控制、长期记忆、自言自语等。LLM / ASR / TTS / Filter / Memory / VTS / Danmaku 等所有能力均以插件形式接入，由统一的 PluginManager 注册调度。
 
 ## 快速开始
 
@@ -16,8 +16,7 @@ cp config/config_default.yaml config/config.yaml
 uvicorn src.api:app --reload --port 8000
 
 # 4. 打开浏览器
-#    对话页（Live2D）: http://localhost:8000/live2d
-#    管理后台:        http://localhost:8000/admin
+#    管理后台:        http://localhost:8000/
 #    接口文档:        http://localhost:8000/docs
 ```
 
@@ -68,30 +67,32 @@ uvicorn src.api:app --reload --port 8000
 │   │   ├── plugin_manager.py    # 插件注册表 + dispatch 路由
 │   │   ├── persona.py           # 人设加载 + system_prompt 构建
 │   │   ├── pipeline.py          # 可配置流水线执行器
-│   │   ├── bootstrap.py         # PM 装配公共逻辑
+│   │   ├── bootstrap.py         # PM 装配公共逻辑（CLI/API 共享）
 │   │   ├── live_session.py      # 直播编排层
-│   │   └── permission.py        # 权限角色定义
+│   │   ├── permission.py        # 权限角色定义
+│   │   └── logging_setup.py     # 日志配置
 │   ├── plugins/                 # 各 kind 实现
 │   │   ├── llm/                 # DeepSeekLLM / MockLLM
 │   │   ├── tts/                 # EdgeTTS / QwenTTS
-│   │   ├── asr/                 # WhisperASR (faster-whisper + VAD)
-│   │   ├── filter/              # EmotionFilter (情绪标签提取)
-│   │   ├── vts/                 # VTube Studio 插件 + 动作生成器
-│   │   ├── danmaku/             # B 站直播弹幕
-│   │   ├── memory/              # 长期记忆 (Milvus + Embedder)
+│   │   ├── asr/                 # WhisperASR (faster-whisper + VAD) / MockASR
+│   │   ├── filter/              # EmotionFilter (情绪标签提取与流式解析)
+│   │   ├── vts/                 # VTube Studio 插件 + 表情映射 + 动作生成器
+│   │   ├── danmaku/             # B 站直播弹幕 (blivedm)
+│   │   ├── memory/              # 长期记忆 (Milvus Lite + Embedder + Summarizer)
 │   │   └── monologue/           # 自言自语生成
 │   ├── api/                     # FastAPI 入口 + 路由
 │   │   ├── __init__.py          # App 创建 + lifespan + CORS
-│   │   ├── deps.py              # PM 单例 + 配置 IO
-│   │   └── routers/             # chat / pipeline / config / live / vts / memory ...
+│   │   ├── deps.py              # PM 单例 + 配置 IO + 热重载
+│   │   └── routers/             # chat / pipeline / config / live / vts / memory / monologue / devices
 │   └── main.py                  # CLI 入口（本地测试用）
 ├── web/                         # 前端
-│   ├── index.html, app.js       # Live2D 对话页
+│   ├── index.html, app.js       # （历史遗留，已不挂载）
 │   └── admin/                   # 管理后台（独立页面）
 ├── docs/                        # 项目文档
 │   ├── PROJECT.md               # 架构与设计
 │   ├── DEVELOPMENT.md           # 开发指南
-│   └── API.md                   # HTTP API 参考
+│   ├── API.md                   # HTTP API 参考
+│   └── TODO.md                  # 待办清单
 └── tests/                       # 测试脚本
 ```
 
@@ -101,6 +102,7 @@ uvicorn src.api:app --reload --port 8000
 
 - **LLM 多后端**：当前接入 DeepSeek API（OpenAI 兼容协议），可轻松扩展到其他 LLM
 - **流式输出**：SSE 流式对话，前端逐字渲染，支持情绪标签实时解析
+- **流式 TTS**：`/chat/stream-tts` 端点按句边界实时合成语音，降低首音延迟
 - **人设系统**：YAML 配置角色身份、语言风格、情绪表达、知识边界，自动构建 system prompt
 - **多轮对话**：短期记忆滑动窗口 + 长期记忆向量检索（Milvus）
 
@@ -113,13 +115,13 @@ uvicorn src.api:app --reload --port 8000
 ### 直播集成
 
 - **B 站弹幕**：通过 blivedm 接入直播弹幕，支持身份识别（管理员/舰长/SC/观众）和优先级排队
-- **VTube Studio**：通过 VTS 插件控制 Live2D 表情与动作，支持静态标签映射和 LLM 动态动作生成
+- **VTube Studio**：通过 VTS WebSocket 插件控制 Live2D 表情与动作，支持 hotkey 映射和 LLM 动态动作生成
 - **自言自语**：空闲一段时间自动触发 monologue，节奏随机抖动避免机械感
 
 ### 情绪与动作
 
-- **情绪标签**：LLM 输出 `[开心]` `[害羞]` `[疑惑]` 等 15 种标签，自动映射 Live2D 表情
-- **动态动作**：LLM 根据上下文动态生成 Live2D 参数（头部、身体等），替代固定表情映射
+- **情绪标签**：LLM 输出 `[开心]` `[害羞]` `[疑惑]` 等标签，自动映射 Live2D 表情
+- **动态动作**：LLM 可根据上下文动态生成 Live2D 参数（头部、身体等），替代固定表情映射
 - **口型同步**：配合 VTS 麦克风同步，后端播放 TTS → 虚拟声卡 → VTS 自动驱动口型
 
 ### 长期记忆
@@ -131,8 +133,8 @@ uvicorn src.api:app --reload --port 8000
 
 ### 前端
 
-- **Live2D 对话页**：PixiJS + pixi-live2d-display，支持表情切换、字幕显示、对话历史
-- **管理后台**：可视化配置 LLM / 人设 / 插件，JSON 编辑器支持一键格式化
+- **管理后台**：可视化配置 LLM / 人设 / 弹幕 / 直播 / ASR / 自言自语 / 长期记忆，JSON 编辑器支持一键格式化。支持配置热重载（`POST /config/reload`），无需手动重启服务。
+- **直播监控**：实时显示直播状态、队列堆积、VTS 连接等监控指标
 
 ### CLI 模式
 
@@ -165,7 +167,24 @@ Plugin:
     params:
       model_size: "base"
       device: "cpu"
-  # ... filter / vts / danmaku / memory / monologue 同理
+  filter:
+    class: src.plugins.filter.emotion_filter.EmotionFilter
+  vts:
+    class: src.plugins.vts.vts_plugin.VTSPlugin
+    params:
+      host: "127.0.0.1"
+      port: 8001
+  danmaku:
+    class: src.plugins.danmaku.bilibili.BilibiliDanmaku
+    params:
+      room_id: 0
+      sessdata: ""
+  memory:
+    class: src.plugins.memory.milvus_memory.MilvusMemory
+    params:
+      db_path: "data/memory.db"
+  monologue:
+    class: src.plugins.monologue.default_monologue.DefaultMonologue
 ```
 
 完整选项见 `config/config_default.yaml`。
@@ -180,16 +199,35 @@ Plugin:
 |------|------|------|
 | `POST` | `/chat` | 一次性对话 |
 | `POST` | `/chat/stream` | SSE 流式对话 |
+| `POST` | `/chat/stream-tts` | SSE 流式对话 + 实时 TTS 合成 |
 | `POST` | `/tts` | 文本转语音（返回 mp3） |
-| `POST` | `/pipeline` | 完整流水线（ASR→LLM→TTS） |
+| `POST` | `/pipeline` | 完整流水线（ASR→LLM→Filter→TTS） |
 | `GET` | `/plugins` | 列出已注册插件 |
 | `GET/PUT` | `/config/llm` | LLM 配置读写 |
 | `GET/PUT` | `/config/persona` | 人设配置读写 |
+| `GET/PUT` | `/config/danmaku` | 弹幕配置读写 |
+| `GET/PUT` | `/config/live` | 直播会话配置 |
+| `GET/PUT` | `/config/monologue` | 自言自语配置 |
+| `GET/PUT` | `/config/memory` | 长期记忆配置 |
+| `GET/PUT` | `/config/asr` | ASR 配置（mock/whisper 切换） |
+| `POST` | `/config/reload` | 热重载配置（无需重启服务） |
 | `POST` | `/live/start` | 启动直播会话 |
 | `POST` | `/live/stop` | 停止直播会话 |
+| `POST` | `/live/inject` | 管理员注入文本 |
 | `GET` | `/live/status` | 直播状态查询 |
-| `POST` | `/memory/recall` | 记忆召回 |
-| `POST` | `/vts/inject` | 注入 VTS 动作 |
+| `GET` | `/memory/recent` | 最近记忆列表 |
+| `POST` | `/memory/search` | 记忆向量检索 |
+| `POST` | `/memory/store` | 手动写入记忆 |
+| `POST` | `/memory/clear` | 清除记忆 |
+| `PUT` | `/memory/{id}` | 编辑记忆 |
+| `DELETE` | `/memory/{id}` | 删除记忆 |
+| `POST` | `/monologue` | 生成一句自言自语 |
+| `POST` | `/monologue/start` | 启动后台自言自语 |
+| `POST` | `/monologue/stop` | 停止后台自言自语 |
+| `GET` | `/monologue/status` | 自言自语状态 |
+| `GET` | `/vts/hotkeys` | 列出 VTS 可用 hotkey |
+| `GET` | `/vts/stream` | VTS 面部参数 SSE 流（调试用） |
+| `GET` | `/devices/audio` | 枚举本地音频设备 |
 
 完整文档见 `docs/API.md` 或启动后访问 `http://localhost:8000/docs`。
 
@@ -212,10 +250,10 @@ Plugin:
 
 ## 已知限制
 
-- 配置修改后需**手动重启服务**（热重载未实现）
+- 配置修改后可通过 `POST /config/reload` 热重载，无需重启服务
 - LLM 调用是同步的，在 FastAPI 路由中必须用 `asyncio.to_thread` 包裹
 - EdgeTTS 在子线程独立 event loop 中运行，不能直接 await 到 FastAPI 主 loop
-- CLI 和 HTTP 服务是两套独立的 PluginManager，运行状态互不影响
+- CLI 和 HTTP 服务通过 `bootstrap.py` 共享装配逻辑，运行状态互不影响
 
 ## 技术栈
 
@@ -228,8 +266,9 @@ Plugin:
 | ASR | faster-whisper + webrtcvad |
 | 向量数据库 | Milvus Lite |
 | 嵌入模型 | sentence-transformers (BGE) |
-| 前端 | 原生 HTML/JS + PixiJS + pixi-live2d-display |
+| 前端 | 原生 HTML/JS |
 | VTube Studio | VTS WebSocket API |
+| 弹幕接入 | blivedm (B 站直播) |
 
 ## License
 

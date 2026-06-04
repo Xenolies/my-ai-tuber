@@ -7,14 +7,14 @@
 
 ## 1. 项目速览
 
-- 定位：**LLM 作为底层核心，能力（ASR/TTS/Filter/未来的 OCR/RAG）均以插件形式接入**的对话/语音系统。
-- 后端：Python 3.11 + FastAPI + httpx + edge-tts。
-- 前端：原生 HTML/JS（无构建系统）+ PixiJS + pixi-live2d-display。
+- 定位：**LLM 作为底层核心，能力（ASR/TTS/Filter/VTS/Danmaku/Memory/Monologue）均以插件形式接入**的对话/语音/直播系统。
+- 后端：Python 3.11 + FastAPI + httpx + edge-tts + faster-whisper + Milvus Lite。
+- 前端：原生 HTML/JS（无构建系统），仅管理后台一个页面。
 - 入口：
   - CLI：`python -m src.main`
   - HTTP：`uvicorn src.api:app --reload`
-  - 对话页：`http://localhost:8000/live2d`
-  - 管理后台：`http://localhost:8000/admin`
+  - 管理后台：`http://localhost:8000/`
+  - 接口文档：`http://localhost:8000/docs`
 
 ---
 
@@ -28,13 +28,14 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-`requirements.txt` 当前的关键依赖：`fastapi`、`uvicorn[standard]`、`httpx`、`edge-tts`、`pyyaml`。
+`requirements.txt` 当前的关键依赖：`fastapi`、`uvicorn[standard]`、`httpx`、`edge-tts`、`pyyaml`、`sounddevice`、`soundfile`、`faster-whisper`、`webrtcvad-wheels`、`pymilvus`、`sentence-transformers`、`blivedm`（git+commit）。
 
 ### 2.2 配置文件
 
 - `config/config.yaml` —— **插件装配清单**，启动时被 `register_from_config` 解析为插件实例。`api_key` 等敏感字段写在这里，注意**不要提交到公开仓库**。
-- `config/persona_config.yaml` —— 角色人设，启动时被拼接为 system prompt 注入 LLM。
+- `config/persona_config.yaml` —— 角色人设，启动时被拼接为 system prompt 注入 LLM，`allowed_emotion_tags` 注入 Filter。
 - `config/config_default.yaml` —— 配置模板，用于初次拉仓库后复制成 `config.yaml`。
+- `config/vts_expression_map.yaml` —— VTS 表情映射（expression files + hotkeys）。
 
 > 推荐做法：把 `config.yaml` 加进 `.gitignore`，仓库里只留 `config_default.yaml`。
 
@@ -44,7 +45,7 @@ pip install -r requirements.txt
 uvicorn src.api:app --reload --port 8000
 ```
 
-打开 `http://localhost:8000/admin`，能看到三 Tab（插件 / LLM / 人设）且**插件列表非空**就说明启动正常。
+打开 `http://localhost:8000/admin`（或直接 `http://localhost:8000/`），能看到管理后台且**插件列表非空**就说明启动正常。
 
 ---
 
@@ -59,26 +60,35 @@ llm_test311/
 │   ├── core/                    # 框架层：与具体能力无关
 │   │   ├── message.py           # Message dataclass
 │   │   ├── base_plugin.py       # 抽象基类
-│   │   ├── plugin_manager.py    # 注册表 + 路由
-│   │   └── persona.py           # 人设加载与 system_prompt 构建
+│   │   ├── plugin_manager.py    # 注册表 + 路由（dispatch/async_dispatch）
+│   │   ├── persona.py           # 人设加载与 system_prompt 构建
+│   │   ├── pipeline.py          # 可配置流水线执行器（PipelineExecutor）
+│   │   ├── bootstrap.py         # PM 装配公共逻辑（CLI/API 共享）
+│   │   ├── live_session.py      # 直播编排层
+│   │   ├── permission.py        # 权限角色定义（Role / resolve_bili_role）
+│   │   └── logging_setup.py     # 统一日志配置
 │   ├── plugins/                 # 各 kind 实现
 │   │   ├── llm/                 # base + mock + deepseek
-│   │   ├── asr/                 # base + mock
-│   │   ├── tts/                 # base + edge_tts
-│   │   └── filter/              # base + emotion（情绪标签提取）
+│   │   ├── asr/                 # base + mock + whisper (faster-whisper+VAD)
+│   │   ├── tts/                 # base + edge_tts + qwen_tts（含 split_sentences）
+│   │   ├── filter/              # base + emotion_filter（含 EmotionStreamer）
+│   │   ├── vts/                 # base + vts_plugin + expression_mapper + motion_generator
+│   │   ├── danmaku/             # base + bilibili (blivedm)
+│   │   ├── memory/              # base + milvus_memory + embedder + summarizer
+│   │   └── monologue/           # base + default_monologue
 │   ├── api/                     # HTTP 接口层
-│   │   ├── __init__.py          # FastAPI app + lifespan + 静态挂载
-│   │   ├── deps.py              # 全局 PM 单例 + 配置 IO
-│   │   └── routers/             # chat / pipeline / config / plugins
+│   │   ├── __init__.py          # FastAPI app + lifespan + CORS + 静态挂载
+│   │   ├── deps.py              # 全局 PM/LiveSession 单例 + 配置 IO + 热重载
+│   │   └── routers/             # chat / pipeline / config / live / vts / memory / monologue / devices
 │   └── main.py                  # CLI 入口
 ├── web/                         # 前端
-│   ├── index.html, app.js, style.css   # 对话主页
-│   └── admin/                   # 管理后台（独立 SPA-ish 页面）
-│       ├── index.html, admin.js, admin.css
-└── Live2d/                      # Live2D 模型资源（不进 git）
+│   └── admin/                   # 管理后台（独立页面）
+├── models/                      # 本地模型文件
+├── Live2d/                      # Live2D 模型资源（不进 git）
+└── tests/                       # 测试脚本
 ```
 
-模块依赖方向：`api / main → core ← plugins`。`core` 不依赖具体插件，`plugins` 也不感知 HTTP 层，反过来同样。**新增一个 kind 不需要改 core**。
+模块依赖方向：`api / main → core ← plugins`。`core` 不依赖具体插件，`plugins` 也不感知 HTTP 层。**新增一个 kind 不需要改 core**。
 
 ---
 
@@ -92,7 +102,7 @@ llm_test311/
 Message(type="llm.chat", payload="你好", source="api", target="llm.deepseek", meta={...})
 ```
 
-- `target`：插件 `name`，`PluginManager.dispatch` 据此路由。
+- `target`：插件 `name`（格式 `{kind}.{impl}`），`PluginManager.dispatch` 据此路由。
 - `meta["kwargs"]`：透传给底层方法的参数（如 TTS 的 `voice`、LLM 的 `temperature`）。
 - `meta["on_delta"]`：仅 `llm.chat.stream` 用，回调签名 `(delta: str) -> None`。
 
@@ -113,9 +123,20 @@ Message(type="llm.chat", payload="你好", source="api", target="llm.deepseek", 
 |---|---|---|
 | `asr.transcribe` | `asr.text` | `bytes → str` |
 | `llm.chat` | `llm.reply` | `str → str` |
-| `llm.chat.stream` | `llm.reply` | `str → str`（增量走回调，最终 reply 是拼好的全文）|
+| `llm.chat.stream` | `llm.reply` | `str → str`（增量走 `meta.on_delta` 回调）|
 | `tts.synthesize` | `tts.audio` | `str → bytes(mp3)` |
 | `filter.process` | `filter.result` | `str → {"clean_text": str, "marks": [...]}` |
+| `vts.expression.activate` | `vts.ack` | 按表情名称切换 |
+| `vts.hotkey.trigger` | `vts.ack` | 按 hotkeyID 触发 |
+| `vts.hotkey.list` | `vts.hotkeys` | 列出可用 hotkey |
+| `vts.motion.apply` | `vts.ack` | 应用动态动作参数 |
+| `memory.store` | `memory.stored` | 写入一条 |
+| `memory.recall` | `memory.results` | 向量检索 |
+| `memory.list` | `memory.entries` | 时间倒序列出 |
+| `memory.clear` | `memory.cleared` | 批量清除 |
+| `memory.update` | `memory.updated` | 编辑一条 |
+| `memory.delete` | `memory.deleted` | 删除一条 |
+| `monologue.generate` | `monologue.result` | 生成一句自言自语 |
 
 ---
 
@@ -161,7 +182,7 @@ Plugin:
       model: "gpt-4o-mini"
 ```
 
-3. 重启服务。**不需要改任何路由代码**——`/chat` 通过 `first_plugin_of(pm, "llm")` 自动选中第一个 `kind=llm` 的插件。
+3. 调用 `POST /config/reload` 或重启服务。**不需要改任何路由代码**。
 
 ### 5.2 添加新 kind（例：OCR）
 
@@ -184,7 +205,7 @@ class BaseOCR(BasePlugin):
         return msg.reply("ocr.text", payload=text)
 ```
 
-2. 实现 `paddle_ocr.py`，配置里加 `ocr` 段，重启。
+2. 实现 `paddle_ocr.py`，配置里加 `ocr` 段，重启或 reload。
 3. 业务端使用：
 
 ```python
@@ -195,8 +216,8 @@ result = pm.dispatch(Message(type="ocr.recognize", payload=img_bytes, target=tar
 ### 5.3 添加新的 HTTP 路由
 
 1. 在 `src/api/routers/` 新建文件，导出 `router = APIRouter(prefix="/xxx", tags=["..."])`。
-2. 通过 `from ..deps import get_pm, first_plugin_of` 拿到 PluginManager。
-3. 调用插件**必须用** `await asyncio.to_thread(pm.dispatch, msg)` 包裹（dispatch 是同步的，直接 await 会阻塞事件循环）。
+2. 通过 `from ..deps import get_pm, safe_first` 拿到 PluginManager。
+3. 调用插件**必须用** `await asyncio.to_thread(pm.dispatch, msg)` 或 `await pm.async_dispatch(msg)`。
 4. 在 `src/api/__init__.py` 里 `app.include_router(...)`。
 
 模板：
@@ -205,7 +226,7 @@ result = pm.dispatch(Message(type="ocr.recognize", payload=img_bytes, target=tar
 @router.post("/foo", response_model=FooResp)
 async def foo(req: FooReq):
     pm = get_pm()
-    target = first_plugin_of(pm, "llm")    # 抛 RuntimeError
+    target = safe_first(pm, "llm")
     msg = Message(type="llm.chat", payload=req.text, source="api", target=target)
     out = await asyncio.to_thread(pm.dispatch, msg)
     return FooResp(reply=out.payload)
@@ -215,43 +236,26 @@ async def foo(req: FooReq):
 
 ## 6. 前端结构
 
-### 6.1 两套页面，独立维护
+### 6.1 管理后台（`web/admin/`）
 
-| 路径 | 页面 | 静态挂载 |
-|---|---|---|
-| `/live2d` | 对话主页（Live2D + 字幕 + 输入） | `/static` → `web/` |
-| `/admin` | 管理后台（插件 / 配置） | `/admin-static` → `web/admin/` |
+当前唯一维护的前端页面。路由为 `/`（`FileResponse`），静态资源挂载为 `/admin-static`。
 
-两者不共享 JS/CSS，是有意为之——管理后台不依赖 PixiJS、Live2D，加载快、互不干扰。
-
-### 6.2 对话页核心流程（`web/app.js`）
-
-```
-用户点发送
-   │
-   ▼
-fetch('/chat/stream')              ← SSE：边收 emotion/text 事件边渲染
-   │
-   ▼
-拿到 done.clean_text
-   │
-   ▼
-fetch('/tts', { text, apply_filter: false })   ← 拿 mp3 blob
-   │
-   ▼
-new Audio(URL.createObjectURL(blob)).play()
-```
-
-注意：`apply_filter: false` 是因为 SSE 阶段已经走过一次 filter，clean_text 不含 `[tag]`，再 filter 是浪费。
-
-### 6.3 管理后台（`web/admin/`）
-
-- `admin.js` 用一个简单的 Tab 切换 + `jsonFetch` 工具函数封装 fetch。
-- 三个面板：
+- `admin.js` 用 Tab 切换 + `jsonFetch` 工具函数封装 fetch。
+- 面板：
   - **插件**：`GET /plugins` 渲染只读列表
   - **LLM 配置**：`GET/PUT /config/llm`，普通 form
-  - **人设配置**：`GET/PUT /config/persona`，**用 JSON textarea + 格式化按钮**（结构嵌套 5 层、字段动态，硬写表单 schema 漂移成本太高）
-- **保存配置后必须重启服务**：`PluginManager` 在 `lifespan` 里一次性装配，运行期不读盘。前端 status 栏明确提示"重启服务后生效"。
+  - **人设配置**：`GET/PUT /config/persona`，JSON textarea + 格式化按钮
+  - **弹幕配置**：`GET/PUT /config/danmaku`
+  - **直播配置**：`GET/PUT /config/live`
+  - **自言自语**：`GET/PUT /config/monologue` + monologue 启停按钮
+  - **长期记忆**：`GET/PUT /config/memory` + 记忆浏览/搜索/手动写入面板
+  - **ASR 配置**：`GET/PUT /config/asr` + mock/whisper 切换
+  - **直播监控**：`GET /live/status` 轮询，显示运行状态、队列堆积等
+- **保存后可通过"热重载"按钮调用 `POST /config/reload`，无需重启服务。**
+
+### 6.2 历史遗留
+
+`web/index.html`、`web/app.js` 等对话页文件已不挂载。`/live2d` 路由已移除。
 
 ---
 
@@ -267,9 +271,23 @@ new Audio(URL.createObjectURL(blob)).play()
 | `save_llm_config(data)` | 整体替换 `Plugin.llm.params` 后落盘 |
 | `get_persona_config()` | 读取 `persona_config.yaml` |
 | `save_persona_config(data)` | 整体替换并落盘 |
-| `init_plugin_manager()` | 在 lifespan 启动时调用，构造全局单例 |
+| `get_danmaku_config()` | 取 `Plugin.danmaku.params` |
+| `save_danmaku_config(data)` | 整体替换弹幕 params 后落盘 |
+| `get_live_section()` | 取顶层 `LiveSession` 段 |
+| `save_live_section(data)` | 整体替换并落盘 |
+| `get_monologue_config()` | 取顶层 `Monologue` 段 |
+| `save_monologue_config(data)` | 整体替换并落盘 |
+| `get_memory_config()` | 取顶层 `Memory` 段 |
+| `save_memory_config(data)` | 整体替换并落盘 |
+| `get_asr_config()` | 取 `Plugin.asr` 完整段（含 class + params） |
+| `save_asr_config(data)` | 整体替换并落盘 |
+| `init_plugin_manager()` | 在 lifespan 启动时调用，构造全局 PM + LiveSession 单例 |
 | `get_pm()` | 各 router 用这个拿 PluginManager |
+| `get_live()` | 各 router 用这个拿 LiveSession |
 | `first_plugin_of(pm, kind)` | 拿该 kind 下第一个插件的 name；未注册抛 RuntimeError |
+| `safe_first(pm, kind)` | 同 `first_plugin_of`，但 RuntimeError 翻译成 HTTP 500 |
+| `reload()` | 热重载：重读配置、重建 PM 与 LiveSession |
+| `shutdown()` | 退出时停掉所有运行中的 session 和线程 |
 
 ---
 
@@ -284,46 +302,67 @@ new Audio(URL.createObjectURL(blob)).play()
 | `ValueError: 插件已注册: xxx` | 同 `name` 重复，检查插件 `name` 字段或配置 |
 | `ValueError: ... 必须指定 name` | 子类 `BasePlugin` 漏写了类属性 `name` |
 
-### 8.2 对话页表现异常
+### 8.2 直播异常
 
 | 现象 | 检查点 |
 |---|---|
-| 字幕一直空 | F12 看 `/chat/stream` 请求是否 200，事件是否 `data:` 开头 |
-| 没声音 | 看 `/tts` 是否返回 `audio/mpeg`；浏览器自动播放策略可能拦截首次播放 |
-| 表情不切换 | console 看 `[expression]` 日志；模型加载失败会导致 `live2dModel === null` |
-| `X-Emotions` 头读不到 | 跨域时检查后端 `Access-Control-Expose-Headers: X-Emotions` 是否生效 |
+| 弹幕收不到 | room_id 是否填的长号；sessdata 是否过期；blivedm 是否安装正确 |
+| 没声音 | `audio_output_device` 子串是否匹配 VB-CABLE 设备名；查看 `GET /devices/audio` |
+| 表情不切换 | VTS 是否已连接；hotkeyID 是否与 `vts_expression_map.yaml` 一致 |
+| ASR 无识别 | `GET /config/asr` 确认 impl 为 whisper；检查 input_device |
+| 自言自语不触发 | `GET /config/monologue` 确认 enabled=true；`GET /monologue/status` 确认 running=true |
 
 ### 8.3 服务端日志
 
 uvicorn `--reload` 模式下，文件改动会自动重启。注意：
 
-- 修改 `config/*.yaml` **不会**触发 reload（uvicorn 默认只 watch `.py`）。改完配置请手动重启。
+- 修改 `config/*.yaml` **不会**触发 reload（uvicorn 默认只 watch `.py`）。改完配置请调用 `POST /config/reload` 或手动重启。
 - `httpx` 的 timeout 默认 60s；DeepSeek 流式偶尔卡住时会超时报错，可在 `config.yaml` 给 `params.timeout` 调大。
 
 ### 8.4 抓 dispatch 链路
 
-最简单的方法是临时在 `PluginManager.dispatch` 加一行 `print(msg.type, msg.target)`。后续若需要持久能力，可在 `core/` 加一个 hook 列表，让外部注册 before/after dispatch 钩子。
+最简单的方法是临时在 `PluginManager.dispatch` 加一行 `print(msg.type, msg.target)`。也可在 `core/` 加 hook 列表让外部注册 before/after dispatch 钩子。
+
+### 8.5 SSE 流调试
+
+```bash
+# 查看原始 SSE 事件
+curl -N -X POST http://localhost:8000/chat/stream \
+  -H "Content-Type: application/json" \
+  -d '{"message":"你好"}'
+```
 
 ---
 
 ## 9. 测试
 
-`tests/` 目录目前还很薄。如果要补：
+`tests/` 目录当前包含：
 
-- `core/`：单测 `Message`、`PluginManager.register / dispatch / register_from_config`
-- 插件：用 `MockLLM`/`MockASR` 跑端到端
-- API：`fastapi.testclient.TestClient` + 注入一个 mock 配置
-- 前端：暂无自动化，手动覆盖
+- `test_mvp.py` — 早期集成测试
+- `test_danmaku.py` — 弹幕模块 31 个用例
+- `test_qwen_tts.py` — QwenTTS 测试
+- `test_api.py` — API 层测试（新增中）
 
-CI 暂未配置。
+手动跑：
+
+```bash
+python tests/test_danmaku.py
+python tests/test_qwen_tts.py
+```
+
+CI 暂未配置。建议后续补：
+- `test_emotion_filter.py`：覆盖标签拆分、流式状态机
+- `test_live_session.py`：用 mock PM 跑一遍 `_process_one`
+- `test_memory.py`：MilvusMemory 写入/召回 mock
+- `test_config_router.py`：fastapi.testclient 跑所有 `/config/*` 接口
 
 ---
 
 ## 10. 编码规约
 
 - Python：`from __future__ import annotations`，类型注解尽量写全；中文 docstring 可接受。
-- 错误：抛 `ValueError`/`RuntimeError`，路由层统一翻译成 `HTTPException`（参考 `chat.py:_safe_first`）。
-- 命名：插件 `name` 用 `{kind}.{impl}` 格式，例如 `llm.deepseek`、`tts.edge`。
+- 错误：抛 `ValueError`/`RuntimeError`，路由层统一翻译成 `HTTPException`（使用 `deps.safe_first`）。
+- 命名：插件 `name` 用 `{kind}.{impl}` 格式，例如 `llm.deepseek`、`tts.edge`、`vts.default`。
 - 提交信息：用中文也可，**说清楚改了什么、为什么**。
 
 ---
@@ -332,12 +371,15 @@ CI 暂未配置。
 
 完整 TODO 见 [`TODO.md`](./TODO.md)。这里只列**会绊倒新人**的几条：
 
-1. **配置热重载未实现**：改完配置必须重启服务。
+1. **改配置后调 `/config/reload` 即可，无需重启服务**。但 `--reload` 只 watch `.py`，改 yaml 不会自动触发。
 2. **同步插件 + 异步路由**：所有 `pm.dispatch` 调用务必 `await asyncio.to_thread(...)`，否则会阻塞整个事件循环（不仅是当前请求）。
 3. **EdgeTTS 在子线程跑独立 event loop**：不要试图把它的 async API 直接 `await` 到 FastAPI 的 loop 里，会因 loop 嵌套出错。
 4. **SSE 通过 POST 实现**：浏览器原生 `EventSource` 用不了，前端必须 `fetch + ReadableStream`。
 5. **`X-Emotions` 头是 percent-encoded JSON**：HTTP 头只允许 latin-1，中文 tag 必须编码，前端读出来要先 `decodeURIComponent` 再 `JSON.parse`。
 6. **PluginManager 的 dispatch 没做错误隔离**：插件 `handle` 抛异常会冒泡到路由层。如果某个插件不稳定，建议在 `handle` 内部自己 try/except 降级。
+7. **blivedm 没发到 PyPI**：必须通过 git+commit 安装，commit 失效需手动换。
+8. **webrtcvad** 必须用 `webrtcvad-wheels`（Windows 不需要编译），import 名仍是 `webrtcvad`。
+9. **Milvus Lite Windows**：`db_path` 用 ASCII 路径，避免中文路径踩 SQLite locking 问题。
 
 ---
 
@@ -345,21 +387,23 @@ CI 暂未配置。
 
 短期：
 
-- 配置热重载（监听 yaml mtime，重建 PM）
-- 句切分器 + TTS 流式喂入，把首音时延压到 ~1s
-- Live2D 表情动画扩充（当前 4 表情 vs 8 情绪）
+- 礼物 / SC / 上舰弹幕事件扩展
+- 流式 LLM 接入直播（按句触发 TTS，降首句延迟）
+- Live2D 表情动画扩充
+- 前端 JS 模块化拆分
 
 中期：
 
-- 多插件并存（如同时挂 OpenAI + DeepSeek，按 `name` 显式选）
 - WebSocket 全双工通道，覆盖 `/chat/stream` + 流式音频
+- 多插件并存选路（同时挂多个 LLM/TTS 实现，运行时切换）
+- 直播日志持久化
 - OCR / RAG 插件接入
 
 长期：
 
-- 插件依赖排序（目前 `register_from_config` 只按字典顺序）
+- 插件依赖排序
 - 插件级错误隔离 + 健康检查端点
-- 前端构建工具链（按需，目前原生足够用）
+- 分布式能力（多机分担 TTS/ASR）
 
 ---
 
@@ -376,13 +420,25 @@ python -m src.main
 start http://localhost:8000/docs
 
 # 看管理后台
-start http://localhost:8000/admin
+start http://localhost:8000
 
 # 测一发对话
 curl -X POST http://localhost:8000/chat -H "Content-Type: application/json" -d "{\"message\":\"你好\"}"
 
 # 列已注册插件
 curl http://localhost:8000/plugins
+
+# 热重载配置
+curl -X POST http://localhost:8000/config/reload
+
+# 直播状态
+curl http://localhost:8000/live/status
+
+# 列音频设备
+curl http://localhost:8000/devices/audio
+
+# 测 SSE 流
+curl -N -X POST http://localhost:8000/chat/stream -H "Content-Type: application/json" -d "{\"message\":\"你好\"}"
 ```
 
 ## 附录 B：相关文档
