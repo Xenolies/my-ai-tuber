@@ -56,7 +56,7 @@ Plugin:
     params:
       host: "127.0.0.1"
       port: 8001
-      plugin_name: "llm-test311"
+      plugin_name: "MyAiTuber"
       plugin_developer: "Xenovox"
       poll_interval: 0.05
   danmaku:
@@ -160,4 +160,5 @@ Memory:
 LiveSession:
   # TTS 音频输出设备名（子串匹配）。装好 VB-CABLE 后填 "CABLE Input"
   # null=系统默认扬声器（仅本地试听用，直播需切到虚拟声卡）
+  # 目前web端筛选有bug,有概率出现筛选到采样率不匹配的设备而导致的tts输出失效,现在暂时是使用 CABLE Input ,然后后端将自动筛选可用设备
   audio_output_device: null
