@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import time
 
 import json
 from typing import Iterator
@@ -76,21 +77,36 @@ class DeepSeekLLM(BaseLLM):
         return body
 
     def chat(self, prompt: str, **kwargs) -> str:
+        t0 = time.perf_counter()
         body = self._build_body(prompt, kwargs, stream=False)
         resp = self._client.post("/v1/chat/completions", json=body)
         resp.raise_for_status()
         data = resp.json()
-        return data["choices"][0]["message"]["content"]
+        reply = data["choices"][0]["message"]["content"]
+        elapsed = time.perf_counter() - t0
+        chars = len(reply)
+        logger.info(
+            "[llm] 同步完成 %.2fs, %d chars, %.1f chars/s",
+            elapsed, chars, chars / elapsed if elapsed > 0 else 0,
+        )
+        return reply
 
     def chat_stream(self, prompt: str, **kwargs) -> Iterator[str]:
-        """SSE 流式：逐 token 解析 ``data: {...}`` 行。"""
+        """SSE 流式：逐 token 解析 ``data: {...}`` 行。
+
+        记录 TTFT（首 token 延迟）和 token 速率日志。
+        """
+        t0 = time.perf_counter()
+        first_token = True
+        token_count = 0
+        char_count = 0
+
         body = self._build_body(prompt, kwargs, stream=True)
         with self._client.stream("POST", "/v1/chat/completions", json=body) as resp:
             resp.raise_for_status()
             for line in resp.iter_lines():
                 if not line:
                     continue
-                # SSE 协议：内容行以 "data:" 开头
                 if line.startswith("data:"):
                     line = line[5:].strip()
                 if line == "[DONE]":
@@ -98,7 +114,6 @@ class DeepSeekLLM(BaseLLM):
                 try:
                     chunk = json.loads(line)
                 except json.JSONDecodeError:
-                    # 忽略心跳/注释行
                     continue
                 choices = chunk.get("choices") or []
                 if not choices:
@@ -106,4 +121,18 @@ class DeepSeekLLM(BaseLLM):
                 delta = choices[0].get("delta") or {}
                 content = delta.get("content")
                 if content:
+                    if first_token:
+                        ttft = time.perf_counter() - t0
+                        logger.info("[llm] TTFT=%.3fs (首 token 延迟)", ttft)
+                        first_token = False
+                    token_count += 1
+                    char_count += len(content)
                     yield content
+
+        elapsed = time.perf_counter() - t0
+        tps = token_count / elapsed if elapsed > 0 else 0
+        cps = char_count / elapsed if elapsed > 0 else 0
+        logger.info(
+            "[llm] 流式完成 %.2fs, %d tokens (%d chars), %.1f tok/s (%.1f chars/s)",
+            elapsed, token_count, char_count, tps, cps,
+        )

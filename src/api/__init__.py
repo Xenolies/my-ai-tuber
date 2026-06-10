@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 
 from ..core.logging_setup import setup_logging
 from .deps import init_plugin_manager, shutdown
-from .routers import chat, config, devices, live, memory, monologue, pipeline, plugins, vts
+from .routers import chat, config, devices, live, memory, monologue, pipeline, plugins, vts, ws
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +63,7 @@ app.include_router(monologue.router)
 app.include_router(pipeline.router)
 app.include_router(plugins.router)
 app.include_router(vts.router)
+app.include_router(ws.router)
 
 # 仅保留 /admin 静态资源；/live2d 对话页和 Live2D 资源已废弃
 if ADMIN_DIR.exists():

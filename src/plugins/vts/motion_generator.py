@@ -7,6 +7,8 @@
   - 参数安全裁剪：过滤幻觉参数、范围裁剪、眼睛二值化、关节放大
   - 动作连贯性：通过 ``_last_params`` 追踪前一帧参数，传给 LLM 保持自然过渡
   - 模型专属提示词：支持 custom_prompt，适配不同 Live2D 模型的特色参数
+  - **独立 LLM 客户端**：拥有自己的 httpx.Client 直接调用 OpenAI 兼容 API，
+    与对话 LLM 插件分离，可配置不同的模型/API/超时参数。
 
 非插件——供 LiveSession / chat 路由直接使用，类比 summarizer.py。
 """
@@ -18,6 +20,8 @@ import re
 import threading
 from dataclasses import dataclass, field
 from typing import Any
+
+import httpx
 
 from ...core.message import Message
 from ...core.plugin_manager import PluginManager
@@ -260,9 +264,12 @@ class MotionGenerator:
     def __init__(
         self,
         pm: PluginManager,
+        motion_api_base: str = "https://api.deepseek.com",
+        motion_api_key: str = "",
+        motion_model: str = "deepseek-v4-pro",
+        motion_timeout: float = 10.0,
         exclude_mouth: bool = True,
         motion_boost: float = 1.25,
-        timeout_seconds: float = 5.0,
         eye_open_binary: bool = False,
         custom_prompt: str = "",
         vtube_config_path: str = "",
@@ -270,9 +277,16 @@ class MotionGenerator:
         self._pm = pm
         self._exclude_mouth = exclude_mouth
         self._motion_boost = max(1.0, float(motion_boost))
-        self._timeout = timeout_seconds
         self._eye_open_binary = eye_open_binary
         self._custom_prompt = custom_prompt.strip()
+
+        # ---- 独立 LLM 客户端配置 ----
+        self._motion_api_base = motion_api_base.rstrip("/")
+        self._motion_api_key = motion_api_key
+        self._motion_model = motion_model
+        self._motion_timeout = motion_timeout
+        self._llm_client: httpx.Client | None = None
+        self._llm_client_lock = threading.Lock()
 
         # 从 vtube.json 加载模型专属参数表
         if vtube_config_path:
@@ -290,9 +304,11 @@ class MotionGenerator:
 
         logger.info(
             "[motion] MotionGenerator 初始化: exclude_mouth=%s, motion_boost=%.2f, "
-            "eye_open_binary=%s, timeout=%.1fs, custom_prompt=%s, vtube_params=%d",
+            "eye_open_binary=%s, custom_prompt=%s, vtube_params=%d, "
+            "llm=%s model=%s timeout=%.1fs",
             self._exclude_mouth, self._motion_boost, self._eye_open_binary,
-            self._timeout, bool(self._custom_prompt), len(self._vtube_ranges),
+            bool(self._custom_prompt), len(self._vtube_ranges),
+            self._motion_api_base, self._motion_model, self._motion_timeout,
         )
 
         # 动作连贯性状态
@@ -310,6 +326,50 @@ class MotionGenerator:
         self._vts_params: dict[str, dict] | None = None
         self._vts_params_lock = threading.Lock()
         self._vts_fetch_attempted = False
+
+    # ---- 独立 LLM 客户端 ----
+
+    def _get_llm_client(self) -> httpx.Client | None:
+        """懒初始化 Motion 专用 LLM 客户端。
+
+        API key 优先用 Motion 配置段；若为空则尝试从 PluginManager 的 LLM
+        插件中提取（兼容旧配置迁移场景）。
+        """
+        with self._llm_client_lock:
+            if self._llm_client is not None:
+                return self._llm_client
+
+            api_key = self._motion_api_key
+            if not api_key:
+                llm_name = self._pm.first_of_kind("llm")
+                if llm_name:
+                    llm_plugin = self._pm.get(llm_name)
+                    api_key = getattr(llm_plugin, "api_key", "") or ""
+
+            if not api_key:
+                logger.warning("[motion] 未配置 Motion API key，动作生成将不可用")
+                return None
+
+            self._llm_client = httpx.Client(
+                base_url=self._motion_api_base,
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                },
+                timeout=self._motion_timeout,
+            )
+            logger.info(
+                "[motion] LLM 客户端已创建: %s model=%s timeout=%.1fs",
+                self._motion_api_base, self._motion_model, self._motion_timeout,
+            )
+            return self._llm_client
+
+    def _close_llm_client(self) -> None:
+        """关闭 LLM 客户端（热重载 / 卸载时调用）。"""
+        with self._llm_client_lock:
+            if self._llm_client is not None:
+                self._llm_client.close()
+                self._llm_client = None
 
     # ---- 公开接口 ----
 
@@ -336,7 +396,7 @@ class MotionGenerator:
         duration_ms: float = 3000.0,
         previous_params: dict[str, float] | None = None,
     ) -> list[MotionFrame]:
-        """根据文本生成动作帧序列（同步，在调用线程内执行 LLM dispatch）。
+        """根据文本生成动作帧序列（同步，在调用线程内直接调用 LLM API）。
 
         Args:
             text: 当前要生成动作的文本（如 TTS 句子或助手回复片段）
@@ -347,9 +407,8 @@ class MotionGenerator:
         if not text or not text.strip():
             return []
 
-        llm_name = self._pm.first_of_kind("llm")
-        if llm_name is None:
-            logger.warning("[motion] 无 LLM 插件，跳过动作生成")
+        client = self._get_llm_client()
+        if client is None:
             return []
 
         effective_previous = previous_params
@@ -363,24 +422,26 @@ class MotionGenerator:
                     text[:40], duration_ms)
 
         try:
-            out = self._pm.dispatch(Message(
-                type="llm.chat",
-                payload=text,
-                source="motion_generator",
-                target=llm_name,
-                meta={"kwargs": {
-                    "messages": messages,
-                    "response_format": {"type": "json_object"},
-                    "temperature": 0.3,
-                    "max_tokens": 512,
-                }},
-            ))
+            body = {
+                "model": self._motion_model,
+                "messages": messages,
+                "temperature": 0.3,
+                "max_tokens": 512,
+                "response_format": {"type": "json_object"},
+            }
+            # 记录最后一条 user message（即当前动作生成 prompt）
+            last_user = messages[-1]["content"] if messages else ""
+            logger.info("[motion] LLM 输入 (last user): %s", last_user)
+            resp = client.post("/v1/chat/completions", json=body)
+            resp.raise_for_status()
+            data = resp.json()
+            raw = (data["choices"][0]["message"]["content"] or "").strip()
+            logger.info("[motion] LLM 原始输出 (len=%d): %s", len(raw), raw)
         except Exception as e:
             logger.warning("[motion] LLM 调用失败: %s", e)
             return []
-
-        raw = (out.payload or "").strip()
         if not raw:
+            logger.warning("[motion] LLM 返回空内容")
             return []
 
         result = self._parse_llm_response(raw)
@@ -457,6 +518,7 @@ class MotionGenerator:
     def reset_state(self) -> None:
         """重置连贯性状态（角色切换时调用）。"""
         self._stop_inject_loop()
+        self._close_llm_client()
         with self._lock:
             self._last_params.clear()
         logger.info("[motion] 状态已重置")
@@ -567,29 +629,15 @@ class MotionGenerator:
         return "\n".join(rows)
 
     def _must_output_aliases(self) -> list[str]:
-        """根据当前已知参数动态决定"必须输出"别名列表。
+        """返回 LLM"必须输出"的别名列表。
 
-        优先从 VTS 参数中筛选面部核心参数；VTS 不在线时使用 vtube.json；
-        都没有则降级为预定义清单。
+        固定使用预定义核心别名（18 个），不根据 VTS 动态参数集扩张——
+        否则 100+ 参数的 must-list 会撑爆 LLM 的 512 token 输出预算，
+        导致 JSON 截断、解析失败。
+
+        动态 VTS 参数仍然在 prompt 的"可用参数"段中完整描述，
+        LLM 可以引用但非强制。
         """
-        params = self._vts_params
-        if params:
-            result: list[str] = []
-            for pid in sorted(params.keys()):
-                if _is_core_param(pid):
-                    alias = _get_alias(pid)
-                    if alias not in result:
-                        result.append(alias)
-            return result or list(ALIAS_DESCRIPTIONS.keys())
-        if self._vtube_ranges:
-            result = []
-            for pid in sorted(self._vtube_ranges):
-                if _is_core_param(pid):
-                    alias = _get_alias(pid)
-                    if alias not in result:
-                        result.append(alias)
-            fallback = list(self._vtube_descriptions.keys())
-            return result or fallback
         return list(ALIAS_DESCRIPTIONS.keys())
 
     def _build_system_prompt(self) -> str:

@@ -22,6 +22,11 @@ _SENT_SPLIT_RE = re.compile(r"(?<=[。！？!?\.\n])\s*")
 _MAX_SOFT_CHARS = 60
 _SOFT_SPLIT_RE = re.compile(r"(?<=[，,；;：:])\s*")
 
+# 激进切句模式：逗号也算 flush 边界，大幅降低首音延迟
+_AGGRESSIVE_SPLIT_RE = re.compile(r"(?<=[。！？!?\.\n，,；;：:])\s*")
+# 激进模式每段最大字数（超过则强制切分，即使没有标点）
+_AGGRESSIVE_MAX_CHARS = 20
+
 
 def split_sentences(text: str, max_chars: int = _MAX_SOFT_CHARS) -> list[str]:
     """按句末标点切句；过长的句子再按次级标点软切一刀。空段会被丢掉。
@@ -52,6 +57,34 @@ def split_sentences(text: str, max_chars: int = _MAX_SOFT_CHARS) -> list[str]:
                 buf = (buf + " " + sub).strip() if buf else sub
         if buf:
             out.append(buf)
+    return out
+
+
+def split_sentences_aggressive(text: str, max_chars: int = _AGGRESSIVE_MAX_CHARS) -> list[str]:
+    """低延迟切句：逗号也是 flush 边界，超长强制切分。
+
+    与 ``split_sentences`` 的区别：
+      - 一级切分：所有标点（。！？!?.  + ，,；;：:）都算句边界
+      - 二级兜底：超过 max_chars 仍无标点 → 在第 max_chars 个字符处强制切开
+
+    用于流式 TTS 场景（/chat/stream-tts、WebSocket），把首音延迟从
+    "等句号（2-5s）"降到"等逗号（<1s）"。
+    """
+    if not text:
+        return []
+    out: list[str] = []
+    for part in _AGGRESSIVE_SPLIT_RE.split(text):
+        part = part.strip()
+        if not part:
+            continue
+        if len(part) <= max_chars:
+            out.append(part)
+            continue
+        # 长片段：在 max_chars 处强制切分（硬切，不找标点）
+        for i in range(0, len(part), max_chars):
+            chunk = part[i:i + max_chars].strip()
+            if chunk:
+                out.append(chunk)
     return out
 
 

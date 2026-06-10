@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import queue
 import threading
+import time
 from typing import Any
 
 from .base import BaseASR
@@ -335,19 +336,31 @@ class WhisperASR(BaseASR):
     def _transcribe_array(self, audio_f32) -> str:
         if self._model is None:
             return ""
+        t0 = time.perf_counter()
         segments, _info = self._model.transcribe(
             audio_f32,
             language=self._language,
             vad_filter=True,   # 二次 VAD，拦截外层 webrtcvad 漏过的噪声
             beam_size=1,       # 直播场景延迟优先；beam_size>1 会显著变慢
         )
+        elapsed = time.perf_counter() - t0
+        # 计算音频时长
+        import numpy as np
+        audio_duration = len(audio_f32) / SAMPLE_RATE
+        rtf = elapsed / audio_duration if audio_duration > 0 else 0
         # no_speech_prob > 0.7 的片段直接丢弃，防止 Whisper 在静音上幻觉
         texts: list[str] = []
         for seg in segments:
             if getattr(seg, "no_speech_prob", 0.0) > 0.7:
                 continue
             texts.append(seg.text)
-        return "".join(texts)
+        result = "".join(texts)
+        chars = len(result)
+        logger.info(
+            "[asr] RTF=%.3f (%.1fx real-time), %.2fs audio → %.2fs, %d chars",
+            rtf, 1.0 / rtf if rtf > 0 else 0, audio_duration, elapsed, chars,
+        )
+        return result
 
     @staticmethod
     def _resample(data, src_sr: int, dst_sr: int):

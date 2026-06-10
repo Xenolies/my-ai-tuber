@@ -24,6 +24,7 @@ import re
 import threading
 import time
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor, Future
 from queue import Empty, PriorityQueue
 from typing import Any, Literal
 
@@ -49,6 +50,44 @@ _SHUTDOWN_PRIORITY = (-1, -1)
 # 历史轮次默认值（一轮 = 一对 user/assistant，所以 deque 实际容量是 *2）
 _DEFAULT_HISTORY_TURNS = 6
 
+# 激进 TTS 切句：逗号即 flush 边界，最大缓冲 20 字强制切分
+_SENT_SPLIT_AGGRESSIVE = re.compile(r"(?<=[。！？!?\.\n，,；;：:])\s*")
+_AGGRESSIVE_END_RE = re.compile(r"[。！？!?\.，,；;：:]$")
+_AGGRESSIVE_MAX_CHARS = 20
+
+
+def _split_sentences_aggressive(text: str, max_chars: int = _AGGRESSIVE_MAX_CHARS) -> list[str]:
+    """低延迟切句：逗号也是 flush 边界，超 max_chars 强制切分。"""
+    if not text:
+        return []
+    out: list[str] = []
+    for part in _SENT_SPLIT_AGGRESSIVE.split(text):
+        part = part.strip()
+        if not part:
+            continue
+        if len(part) <= max_chars:
+            out.append(part)
+            continue
+        for i in range(0, len(part), max_chars):
+            chunk = part[i:i + max_chars].strip()
+            if chunk:
+                out.append(chunk)
+    return out
+
+
+def _pop_complete_sentences(text: str, max_chars: int = _AGGRESSIVE_MAX_CHARS) -> tuple[list[str], str]:
+    """低延迟句子提取：逗号即 flush 边界，返回 (完整句列表, 剩余片段)。"""
+    if not text or not text.strip():
+        return [], ""
+    sents = _split_sentences_aggressive(text, max_chars=max_chars)
+    if not sents:
+        return [], ""
+    if _AGGRESSIVE_END_RE.search(text.rstrip()):
+        return sents, ""
+    if len(sents) == 1:
+        return (sents, "") if len(sents[0]) >= max_chars else ([], sents[0])
+    return (sents, "") if len(sents[-1]) >= max_chars else (sents[:-1], sents[-1])
+
 
 def _first_of(pm: PluginManager, kind: str) -> str | None:
     """薄包装：兼容旧调用点，统一委托给 PluginManager.first_of_kind。"""
@@ -71,6 +110,7 @@ class LiveSession:
         self,
         pm: PluginManager,
         system_prompt: str = "",
+        motion_config: dict | None = None,
         audio_output_device: str | int | None = None,
         monologue_enabled: bool = False,
         monologue_idle_seconds: float = 30.0,
@@ -92,7 +132,15 @@ class LiveSession:
         if vts_name:
             vts_plugin = pm.get(vts_name)
             vtube_cfg_path = getattr(vts_plugin, "vtube_config_path", "") or ""
-        self._motion_gen = MG(pm, vtube_config_path=vtube_cfg_path)
+        motion_cfg = motion_config or {}
+        self._motion_gen = MG(
+            pm,
+            motion_api_base=motion_cfg.get("api_base", "https://api.deepseek.com"),
+            motion_api_key=motion_cfg.get("api_key", ""),
+            motion_model=motion_cfg.get("model", "deepseek-v4-pro"),
+            motion_timeout=float(motion_cfg.get("timeout", 10)),
+            vtube_config_path=vtube_cfg_path,
+        )
         self._system_prompt = system_prompt
         # sounddevice 设备选择：字符串子串匹配 / 索引 / None=系统默认
         # 纯数字字符串归一化为 int：sounddevice 对 str 按设备名子串匹配，对 int 按索引；
@@ -455,8 +503,16 @@ class LiveSession:
                 logger.exception("处理输入失败: %s", e)
 
     def _process_one(self, item: dict) -> None:
-        """单条输入的完整流水线。"""
-        # admin 命令拦截：以 / 开头的文本，且来自 admin，走命令分发不走 LLM
+        """单条输入的完整流水线（流式 LLM + 低延迟 TTS）。
+
+        流水线阶段：
+          1) 长期记忆召回（sync）
+          2) LLM 流式生成 + 逗号级 TTS 并行合成
+          3) Filter 情绪标签 + VTS 动作（与 TTS 等待并行）
+          4) 音频顺序播放
+          5) 长期记忆写入（后台线程）
+        """
+        # admin 命令拦截
         text = (item.get("text") or "").strip()
         role_name = item.get("role") or Role.USER.name.lower()
         if text.startswith("/") and role_name == Role.ADMIN.name.lower():
@@ -465,38 +521,62 @@ class LiveSession:
 
         pm = self._pm
         prompt = self._render_prompt(item)
-        logger.info("[live] 处理输入 source=%s user=%s ,uid=%s,role=%s text=%s",
-                    item.get("source"), item.get("user"),item.get("uid"), role_name, item.get("text"))
+        t0 = time.perf_counter()
+        logger.info(
+            "[live] 处理输入 source=%s user=%s uid=%s role=%s text=%.40s...",
+            item.get("source"), item.get("user"), item.get("uid"),
+            role_name, item.get("text"),
+        )
 
         llm_name = _first_of(pm, "llm")
         if llm_name is None:
             return
 
-        # 0) 长期记忆：在 LLM 调用前同步召回，确保当前轮就能用到相关记忆
+        # 0) 长期记忆：在 LLM 调用前同步召回
         if self._memory_enabled:
             self._refresh_memory_cache(prompt)
 
-        # 1) LLM 生成（非流式：直播场景对首 token 不敏感，整段拿到再 TTS 反而连贯）
+        # 1) LLM 流式生成 + 逗号级 TTS 并行合成
         messages = self._build_messages(prompt)
-        logger.info("[live] LLM 开始 name=%s", llm_name)
+        tts_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="live-tts")
+        motion_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="live-motion")
+        tts_futures: list[Future] = []
+        text_buf: list[str] = [""]  # 可变容器，on_delta 写入
+
+        def _submit_tts(sent: str) -> None:
+            fut = tts_executor.submit(self._synthesize, sent)
+            tts_futures.append(fut)
+
+        def on_delta(delta: str) -> None:
+            text_buf[0] += delta
+            complete, remaining = _pop_complete_sentences(text_buf[0])
+            text_buf[0] = remaining
+            for sent in complete:
+                _submit_tts(sent)
+
+        logger.info("[live] LLM 流式开始 name=%s", llm_name)
         reply_msg = pm.dispatch(Message(
-            type="llm.chat",
+            type="llm.chat.stream",
             payload=prompt,
             source="live",
             target=llm_name,
-            meta={"kwargs": {"messages": messages}},
+            meta={"on_delta": on_delta, "kwargs": {"messages": messages}},
         ))
         reply = (reply_msg.payload or "").strip()
-        logger.info("[live] LLM 完成 %d 字", len(reply))
         if not reply:
+            tts_executor.shutdown(wait=False)
+            motion_executor.shutdown(wait=False)
             return
+
+        # 合成缓冲区剩余文本
+        if text_buf[0].strip():
+            _submit_tts(text_buf[0].strip())
 
         # 2) Filter 剥离情绪标签
         clean_text = reply
         marks: list[dict] = []
         filter_name = _first_of(pm, "filter")
         if filter_name:
-            logger.info("[live] Filter 开始")
             f_out = pm.dispatch(Message(
                 type="filter.process",
                 payload=reply,
@@ -505,7 +585,6 @@ class LiveSession:
             )).payload or {}
             clean_text = f_out.get("clean_text", reply)
             marks = f_out.get("marks", [])
-            logger.info("[live] Filter 完成 clean=%d 字 marks=%d", len(clean_text), len(marks))
 
         # 3) 更新历史与状态快照
         self._history.append({"role": "user", "content": prompt})
@@ -517,25 +596,48 @@ class LiveSession:
             "emotions": marks,
         }
 
-        # 4) 表情 + 音频；表情先触发再播音频，让画面与声音几乎同步
-        logger.info("[live] VTS 动作触发")
-        self._trigger_vts_motion(
+        # 4) VTS 动作 与 TTS 等待 并行（各自独立线程池，互不阻塞）
+        logger.info("[live] VTS 动作触发 (与 TTS 等待并行)")
+        motion_fut = motion_executor.submit(
+            self._trigger_vts_motion,
             text=clean_text,
             context=f"用户: {prompt}\n回复: {clean_text}",
             marks=marks,
         )
-        logger.info("[live] TTS 合成开始")
-        audio = self._synthesize(clean_text)
-        logger.info("[live] TTS 合成 %s 字节", len(audio) if audio else 0)
-        self._play_audio(audio)
-        # 任何一次输入处理完都重置 idle 计时，避免独白和回复打架
+
+        # 收集所有 TTS 音频（按提交顺序）
+        audio_chunks: list[bytes] = []
+        for fut in tts_futures:
+            try:
+                audio = fut.result()
+                if audio:
+                    audio_chunks.append(audio)
+            except Exception as e:
+                logger.warning("[live] TTS future 失败: %s", e)
+
+        # 等 VTS motion 完成
+        try:
+            motion_fut.result()
+        except Exception as e:
+            logger.warning("[live] VTS motion future 失败: %s", e)
+
+        tts_executor.shutdown(wait=False)
+        motion_executor.shutdown(wait=False)
+
+        # 5) 播放音频（合并所有 chunk 后一次播放，保证 ASR mute 连贯）
+        logger.info(
+            "[live] TTS 完成 chunks=%d bytes=%d",
+            len(audio_chunks), sum(len(c) for c in audio_chunks),
+        )
+        merged = b"".join(audio_chunks) if audio_chunks else None
+        self._play_audio(merged)
+
+        # 重置 idle 计时
         self._last_activity_ts = time.monotonic()
         self._next_idle_threshold = self._roll_idle_threshold()
 
-        # 5) 长期记忆：写入。召回已在 LLM 调用前同步完成，此处只做写入。
-        # 所有动作都走后台线程，主路径不阻塞；插件没注册时方法自身会 no-op。
+        # 6) 长期记忆：写入（后台线程）
         self._emit_memory_store_turn(item, prompt, clean_text)
-        # 用户明确要求记忆时，额外存一条 manual 记录（不经 summarizer 过滤）
         if self._is_explicit_memory_cmd(prompt):
             self._emit_memory_store_manual(
                 content=f"用户要求记住: {prompt}\n回复: {clean_text}",
@@ -545,7 +647,11 @@ class LiveSession:
         if self._memory_auto_pick_enabled:
             self._emit_memory_auto_pick(prompt, clean_text)
 
-        logger.info("[live] 一条处理完成 user=%s", item.get("user"))
+        elapsed = time.perf_counter() - t0
+        logger.info(
+            "[live] 一条处理完成 user=%s total=%.2fs reply=%d chars",
+            item.get("user"), elapsed, len(reply),
+        )
 
     # ---- admin 命令分发 ----
 

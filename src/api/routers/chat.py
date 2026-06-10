@@ -6,6 +6,7 @@ import base64
 import json
 import logging
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import APIRouter
@@ -13,7 +14,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from src.core import Message
-from src.plugins.tts.base import split_sentences
+from src.plugins.tts.base import split_sentences, split_sentences_aggressive
 from ..deps import first_plugin_of, get_pm, safe_first
 
 logger = logging.getLogger(__name__)
@@ -106,6 +107,7 @@ async def chat_stream(req: ChatRequest):
     """
     pm = get_pm()
     logger.info("POST /chat/stream 流式对话: %.50s...", req.message)
+    t_start = time.perf_counter()
     llm_target = safe_first(pm, "llm")
     messages = _build_messages(pm, req.message, req.history)
 
@@ -120,17 +122,26 @@ async def chat_stream(req: ChatRequest):
     # 跨线程通信：LLM 在子线程里调 on_delta；通过 asyncio.Queue 推到 SSE 协程
     queue: asyncio.Queue = asyncio.Queue()
     loop = asyncio.get_running_loop()
+    # TTFT 追踪：仅第一次文本 delta 时记录
+    _first_text = True
 
     def emit(item) -> None:
         # call_soon_threadsafe：从子线程安全地往主 loop 投递 put_nowait
         loop.call_soon_threadsafe(queue.put_nowait, item)
 
     def on_delta(delta: str) -> None:
+        nonlocal _first_text
         if streamer is None:
+            if _first_text and delta:
+                _first_text = False
+                logger.info("[api] TTFT=%.3fs (stream, e2e 首字)", time.perf_counter() - t_start)
             emit({"type": "text", "delta": delta})
             return
         for ev in streamer.feed(delta):
             emit(ev.to_dict())
+            if _first_text and ev.type == "text" and ev.text:
+                _first_text = False
+                logger.info("[api] TTFT=%.3fs (stream, e2e 首字)", time.perf_counter() - t_start)
 
     def runner() -> str:
         try:
@@ -190,26 +201,63 @@ async def chat_stream(req: ChatRequest):
 
 # 句子结束标点（用于判断 split_sentences 返回的最后一段是否完整）
 _SENT_END_RE = re.compile(r"[。！？!?\.]$")
+# 激进模式：逗号/分号/冒号也算 flush 边界，大幅降低 TTS 首音延迟
+_AGGRESSIVE_END_RE = re.compile(r"[。！？!?\.，,；;：:]$")
 
 
-def _pop_complete_sentences(text: str) -> tuple[list[str], str]:
+def _pop_complete_sentences(text: str, aggressive: bool = True, max_buffer_chars: int = 20) -> tuple[list[str], str]:
     """从累积文本中提取完整句子，返回 ``(完整句列表, 剩余片段)``。
 
-    依赖 ``split_sentences`` 做句边界切分，再根据原文是否以句末标点结尾
-    来判断最后一段是否完整。不完整时退回缓冲区等待后续文本。
+    Args:
+        text: 累积的待处理文本
+        aggressive: True 时逗号也触发 flush（低延迟，默认）；False 时仅句号触发（旧行为）
+        max_buffer_chars: aggressive 模式下缓冲区最大字数，超过则强制 flush 前面的片段
+
+    激进模式（默认）把首音延迟从"等句号（2-5s）"降到"等逗号（<1s）"。
     """
     if not text or not text.strip():
         return [], ""
+    if aggressive:
+        return _pop_complete_aggressive(text, max_buffer_chars)
+    return _pop_complete_conservative(text)
+
+
+def _pop_complete_conservative(text: str) -> tuple[list[str], str]:
+    """旧行为：仅句号触发 flush。"""
     sents = split_sentences(text)
     if not sents:
         return [], ""
-    # 原文以句末标点结尾 → 所有句子都完整
     if _SENT_END_RE.search(text.rstrip()):
         return sents, ""
-    # 只有一段且不以标点结尾 → 整段都不完整，留在缓冲区
     if len(sents) == 1:
         return [], sents[0]
-    # 多段时最后一段可能不完整
+    return sents[:-1], sents[-1]
+
+
+def _pop_complete_aggressive(text: str, max_buffer_chars: int = 20) -> tuple[list[str], str]:
+    """低延迟模式：逗号也触发 flush，缓冲区超阈值强制 flush。
+
+    策略：
+      1) 用 ``split_sentences_aggressive`` 按所有标点（含逗号）切句
+      2) 原文以任意标点结尾 → 所有片段都完整，全 flush
+      3) 不以标点结尾且只有一段 → 留在缓冲区（除非超 max_buffer_chars）
+      4) 多段时：最后一段留在缓冲区，前面的 flush
+    """
+    sents = split_sentences_aggressive(text, max_chars=max_buffer_chars)
+    if not sents:
+        return [], ""
+    # 原文以标点结尾 → 全 flush
+    if _AGGRESSIVE_END_RE.search(text.rstrip()):
+        return sents, ""
+    # 只有一段 → 留在缓冲区（除非超阈值，那 split_sentences_aggressive 已强制切分）
+    if len(sents) == 1:
+        if len(sents[0]) >= max_buffer_chars:
+            return sents, ""
+        return [], sents[0]
+    # 多段：最后一段不完整，前面全 flush
+    # 但如果最后一段也超 max_buffer_chars，强制 flush
+    if len(sents[-1]) >= max_buffer_chars:
+        return sents, ""
     return sents[:-1], sents[-1]
 
 
@@ -228,6 +276,7 @@ async def chat_stream_tts(req: ChatRequest):
       - data: {"type":"error", "message":"..."}
     """
     pm = get_pm()
+    t_start = time.perf_counter()
     llm_target = safe_first(pm, "llm")
     tts_target = safe_first(pm, "tts")
     messages = _build_messages(pm, req.message, req.history)
@@ -247,26 +296,36 @@ async def chat_stream_tts(req: ChatRequest):
 
     # 累积文本缓冲区（只在 LLM 线程内读写，无线程安全问题）
     text_buffer = ""
+    # 收集异步 TTS future（on_delta / runner 均在同一 LLM 线程，无需锁）
+    tts_futures: list = []
+    # TTFT 追踪
+    _first_text = True
 
     def emit(item) -> None:
         loop.call_soon_threadsafe(queue.put_nowait, item)
 
     def on_delta(delta: str) -> None:
-        nonlocal text_buffer
+        nonlocal text_buffer, _first_text
         # 1) 情绪标签 + 文本增量；同时收集纯文本用于 TTS
         if streamer is None:
+            if _first_text and delta:
+                _first_text = False
+                logger.info("[api] TTFT=%.3fs (stream-tts, e2e 首字)", time.perf_counter() - t_start)
             emit({"type": "text", "delta": delta})
             text_buffer += delta
         else:
             for ev in streamer.feed(delta):
                 emit(ev.to_dict())
+                if _first_text and ev.type == "text" and ev.text:
+                    _first_text = False
+                    logger.info("[api] TTFT=%.3fs (stream-tts, e2e 首字)", time.perf_counter() - t_start)
                 if ev.type == "text" and ev.text:
                     text_buffer += ev.text
 
         # 2) 按句边界触发 TTS（只用 streamer 过滤后的纯文本）
         complete, text_buffer = _pop_complete_sentences(text_buffer)
         for sent in complete:
-            tts_executor.submit(_synthesize_and_emit, sent)
+            tts_futures.append(tts_executor.submit(_synthesize_and_emit, sent))
 
     def _synthesize_and_emit(text: str) -> None:
         try:
@@ -303,6 +362,12 @@ async def chat_stream_tts(req: ChatRequest):
             # 合成缓冲区剩余的文本
             if text_buffer.strip():
                 _synthesize_and_emit(text_buffer.strip())
+            # 等待所有异步 TTS 任务完成，确保音频事件先于 _SENTINEL 入队
+            for fut in tts_futures:
+                try:
+                    fut.result()
+                except Exception:
+                    pass
             return out.payload or ""
         except Exception as e:
             emit({"type": "error", "message": f"{type(e).__name__}: {e}"})
