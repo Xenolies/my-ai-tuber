@@ -5,14 +5,13 @@
 """
 from __future__ import annotations
 
-import logging
-
 import io
+import logging
+import os
 import re
 import time
 from typing import Iterator
 
-import numpy as np
 import soundfile as sf
 import torch
 
@@ -37,7 +36,7 @@ class QwenTTS(BaseTTS):
         ref_text:   参考音频对应的文本（ICL 模式必需）
         x_vector_only_mode: 仅用 speaker embedding，不启用 ICL
         device_map: torch 设备映射，如 "cuda:0" / "cpu"
-        dtype:      模型精度，默认 CUDA 用 bfloat16，CPU 用 float32
+        dtype:      模型精度，默认 float16，支持 torch dtype 字符串（如 "bfloat16"）
         attn_implementation: 注意力实现，"sdpa" 或 "flash_attention_2"
         language:   默认合成语言，"Auto" 表示按文本自动检测
     """
@@ -66,9 +65,7 @@ class QwenTTS(BaseTTS):
         self.default_language = language
 
         if dtype is None:
-            self.dtype: torch.dtype = (
-                torch.bfloat16 if device_map.startswith("cuda") else torch.float16
-            )
+            self.dtype: torch.dtype = torch.float16
         elif isinstance(dtype, str):
             self.dtype = getattr(torch, dtype)
         else:
@@ -81,8 +78,11 @@ class QwenTTS(BaseTTS):
         logger.info("加载 Qwen3-TTS 模型: %s", self.model_path)
         from qwen_tts import Qwen3TTSModel
 
+        # 转为绝对路径，避免 Windows 反斜杠被 HF 误判为 repo id
+        model_path = os.path.abspath(os.path.join(self.model_path))
+
         self._model = Qwen3TTSModel.from_pretrained(
-            self.model_path,
+            model_path,
             device_map=self.device_map,
             dtype=self.dtype,
             attn_implementation=self.attn_implementation,

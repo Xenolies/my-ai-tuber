@@ -477,12 +477,29 @@ async function saveLLM() {
 $("btn-reload-llm").addEventListener("click", loadLLM);
 $("btn-save-llm").addEventListener("click", saveLLM);
 
-// API Key 显示/隐藏切换
-$("btn-toggle-apikey").addEventListener("click", () => {
-  const input = $("form-llm").elements.api_key;
+// API Key 显示/隐藏切换（通用：所有 .toggle-vis 按钮）
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest(".toggle-vis");
+  if (!btn) return;
+  const targetId = btn.dataset.target;
+  let input;
+  if (targetId) {
+    // data-target 是 input name，优先在按钮所在 form 里找
+    const form = btn.closest("form");
+    if (form) {
+      input = form.elements[targetId];
+    }
+    if (!input) {
+      input = document.querySelector(`input[name="${targetId}"]`);
+    }
+  } else {
+    // 兼容旧 LLM 面板的 btn-toggle-apikey
+    input = $("form-llm")?.elements?.api_key;
+  }
+  if (!input) return;
   const isHidden = input.type === "password";
   input.type = isHidden ? "text" : "password";
-  $("btn-toggle-apikey").textContent = isHidden ? "🙈" : "👁";
+  btn.textContent = isHidden ? "🙈" : "👁";
 });
 
 // ====================================================================
@@ -631,6 +648,15 @@ async function reloadConfig(name) {
         recall_refresh_on_turn: data.recall_refresh_on_turn ? "true" : "false",
         auto_pick_enabled: data.auto_pick_enabled ? "true" : "false",
       });
+    } else if (name === "motion") {
+      const data = await jsonFetch("/config/motion");
+      const form = $("form-motion");
+      fillForm(form, {
+        api_base: data.api_base,
+        api_key: data.api_key,
+        model: data.model,
+        timeout: data.timeout,
+      });
     } else if (name === "asr") {
       const data = await jsonFetch("/config/asr");
       const form = $("form-asr");
@@ -696,6 +722,15 @@ async function saveConfig(name, btn) {
       payload.recall_refresh_on_turn = form.elements.recall_refresh_on_turn.value === "true";
       payload.auto_pick_enabled = form.elements.auto_pick_enabled.value === "true";
       url = "/config/memory";
+    } else if (name === "motion") {
+      const form = $("form-motion");
+      payload = readForm(form, [
+        { name: "api_base", type: "string" },
+        { name: "api_key", type: "string" },
+        { name: "model", type: "string" },
+        { name: "timeout", type: "number" },
+      ]);
+      url = "/config/motion";
     } else {
       const form = $("form-asr");
       const impl = form.elements.impl.value || "mock";

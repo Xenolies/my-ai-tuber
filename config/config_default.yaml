@@ -47,6 +47,16 @@ Plugin:
       voice: "zh-CN-XiaoxiaoNeural"
       rate: "+0%"
       volume: "+0%"
+#    class: src.plugins.tts.qwen_tts_plugin.QwenTTS
+#    params:
+#      model_path: models/tts/Qwen3-TTS-12Hz-1.7B-Base
+#      ref_audio: https://qianwen-res.oss-cn-beijing.aliyuncs.com/Qwen3-TTS-Repo/clone.wav
+#      ref_text: "Okay. Yeah. I resent you. I love you. I respect you. But you know what? You blew it! And thanks to you."
+#      x_vector_only_mode: false
+#      device_map: cuda:0
+#      dtype: float16
+#      attn_implementation: flash_attention_2
+#      language: Auto
   filter:
     class: src.plugins.filter.emotion_filter.EmotionFilter
   monologue:
@@ -59,6 +69,7 @@ Plugin:
       plugin_name: "MyAiTuber"
       plugin_developer: "Xenovox"
       poll_interval: 0.05
+      vtube_config_path: Live2d/aya/aya.vtube.json
   danmaku:
     class: src.plugins.danmaku.bilibili.BilibiliDanmaku
     params:
@@ -156,6 +167,13 @@ Memory:
   recall_max_chars: 600       # 拼入 system 的最大字符
   recall_refresh_on_turn: true
   auto_pick_enabled: false    # 写入策略 3（LLM 后处理判断）：成本高，默认关
+
+Motion:
+  # MotionGenerator 独立 LLM 配置（不经过 PluginManager 的 LLM 插件）
+  api_base: "https://api.deepseek.com"   # DeepSeek API 地址
+  api_key: ""                            # API 密钥（留空则从 LLM 插件自动提取）
+  model: "deepseek-v4-pro"               # 模型名
+  timeout: 10                            # 请求超时（秒），v4-pro 生成较慢建议 ≥60
 
 LiveSession:
   # TTS 音频输出设备名（子串匹配）。装好 VB-CABLE 后填 "CABLE Input"

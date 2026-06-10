@@ -21,7 +21,7 @@ blivedm @ git+https://github.com/xfgryujk/blivedm.git@5a55a288cf2f9d1198d2a394e3
 
 # 长期记忆：向量数据库 + 本地小模型（embedding + 总结）
 # Windows 注意：db_path 必须 ASCII 路径；CUDA 用户自行安装 torch+cuXX
-pymilvus>=2.4,<3.0
+pymilvus>=2.6,<3.0
 sentence-transformers>=2.7.0
 transformers>=4.40.0
 torch>=2.4,<2.7

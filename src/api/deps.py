@@ -128,6 +128,17 @@ def save_memory_config(data: dict) -> None:
     _save_yaml(CONFIG_PATH, config)
 
 
+def get_motion_config() -> dict:
+    """返回顶层 Motion 段（MotionGenerator 独立 LLM 配置）。"""
+    return get_full_config().get("Motion", {}) or {}
+
+
+def save_motion_config(data: dict) -> None:
+    config = get_full_config()
+    config["Motion"] = data
+    _save_yaml(CONFIG_PATH, config)
+
+
 def init_plugin_manager() -> None:
     """启动期一次性装配 PM 与 LiveSession。
 
@@ -149,6 +160,7 @@ def init_plugin_manager() -> None:
     live_cfg = config.get("LiveSession", {}) or {}
     mono_cfg = config.get("Monologue", {}) or {}
     mem_cfg = config.get("Memory", {}) or {}
+    motion_cfg = config.get("Motion", {}) or {}
     # 短期窗口默认 6 轮；长期记忆默认关，需手动开启
     history_turns = int(mem_cfg.get("history_turns", live_cfg.get("history_turns", 6)))
     memory_enabled = bool(mem_cfg.get("enabled", False)) and (
@@ -157,6 +169,7 @@ def init_plugin_manager() -> None:
     _live = LiveSession(
         _pm,
         system_prompt=system_prompt,
+        motion_config=motion_cfg,
         audio_output_device=live_cfg.get("audio_output_device"),
         monologue_enabled=bool(mono_cfg.get("enabled", False)),
         monologue_idle_seconds=float(mono_cfg.get("idle_seconds", 30)),
@@ -251,6 +264,7 @@ def reload() -> dict:
     live_cfg = config.get("LiveSession", {}) or {}
     mono_cfg = config.get("Monologue", {}) or {}
     mem_cfg = config.get("Memory", {}) or {}
+    motion_cfg = config.get("Motion", {}) or {}
     history_turns = int(mem_cfg.get("history_turns", live_cfg.get("history_turns", 6)))
     memory_enabled = bool(mem_cfg.get("enabled", False)) and (
         plugin_cfg.get("memory") is not None
@@ -258,6 +272,7 @@ def reload() -> dict:
     _live = LiveSession(
         _pm,
         system_prompt=system_prompt,
+        motion_config=motion_cfg,
         audio_output_device=live_cfg.get("audio_output_device"),
         monologue_enabled=bool(mono_cfg.get("enabled", False)),
         monologue_idle_seconds=float(mono_cfg.get("idle_seconds", 30)),

@@ -17,7 +17,7 @@ import time
 from typing import Any
 
 from .base import BaseMemory
-from .embedder import LocalEmbedder, PymilvusEmbedder, RemoteEmbedder
+from .embedder import LocalEmbedder, RemoteEmbedder
 from .summarizer import LocalSummarizer
 
 logger = logging.getLogger(__name__)
@@ -121,12 +121,15 @@ class MilvusMemory(BaseMemory):
                 "请 pip install -r requirements.txt"
             ) from e
 
-        # 本地文件模式：自动建上层目录
+        # 本地文件模式：自动建上层目录 + 清理残留 .tmp 文件
+        # milvus-lite 在 Windows 上用 os.rename 写 manifest，崩溃/杀进程会留 .tmp；
+        # 下次 flush 时 os.rename(.tmp → .json) 因目标已存在抛 FileExistsError (WinError 183)
         if not self._is_remote:
             import os
             db_dir = os.path.dirname(os.path.abspath(self._uri))
             if db_dir:
                 os.makedirs(db_dir, exist_ok=True)
+                self._cleanup_milvus_tmp(db_dir)
 
         self._embedder.load()
         if self._embedder.dim and self._embedder.dim != self._embed_dim:
@@ -205,16 +208,38 @@ class MilvusMemory(BaseMemory):
                 pass
             self._client = None
 
+    @staticmethod
+    def _cleanup_milvus_tmp(db_dir: str) -> None:
+        """清理 milvus-lite 残留的 .tmp 文件（Windows 崩溃/杀进程所致）。
+
+        milvus-lite 的 manifest.save() 用 os.rename(.tmp → 目标)，Windows 上
+        目标已存在时抛 FileExistsError。启动时扫一遍删掉 .tmp 可避免此问题。
+        """
+        import os
+        cleaned = 0
+        for root, _dirs, files in os.walk(db_dir):
+            for f in files:
+                if f.endswith(".tmp"):
+                    path = os.path.join(root, f)
+                    try:
+                        os.remove(path)
+                        cleaned += 1
+                        logger.info("[memory] 清理残留 tmp: %s", path)
+                    except OSError:
+                        pass
+        if cleaned:
+            logger.info("[memory] 启动清理完成，移除 %d 个残留 .tmp 文件", cleaned)
+
     # ---- 写入 / 召回 ----
 
     _last_flush_ts: float = 0.0  # 类级别：上次成功 flush 的时间戳
 
     def _safe_flush(self) -> None:
-        """节流 flush：距上次 flush 不到 1 秒则跳过，避免 Windows Milvus Lite 竞态。
+        """节流 + 重试 flush，兼容 Windows milvus-lite 的 os.rename 竞态。
 
         Windows 的 os.rename 不支持原子覆盖（不像 POSIX），两个 flush 间隔过短
-        会撞到同一个 .tmp 文件。节流比重试更可靠——即使跳过 flush，读操作用
-        consistency_level="Strong" 仍能看到新数据。
+        或上次崩溃留 .tmp 时都会撞 FileExistsError (WinError 183)。
+        遇到此错误时删除目标 .json 后重试一次。
         """
         now = time.perf_counter()
         if now - self._last_flush_ts < 1.0:
@@ -222,6 +247,28 @@ class MilvusMemory(BaseMemory):
         try:
             self._client.flush(collection_name=self._collection)
             MilvusMemory._last_flush_ts = now
+        except OSError as e:
+            # WinError 183 = 目标文件已存在（os.rename 在 Windows 上的行为）
+            if getattr(e, "winerror", None) == 183:
+                import os, glob
+                logger.debug("[memory] flush 遇到 WinError 183，清理残留后重试")
+                col_dir = os.path.join(
+                    os.path.dirname(os.path.abspath(self._uri)),
+                    "collections", self._collection,
+                )
+                for pattern in ("*.tmp", "manifest.json.prev"):
+                    for p in glob.glob(os.path.join(col_dir, pattern)):
+                        try:
+                            os.remove(p)
+                        except OSError:
+                            pass
+                try:
+                    self._client.flush(collection_name=self._collection)
+                    MilvusMemory._last_flush_ts = now
+                except Exception as e2:
+                    logger.debug("[memory] flush 重试仍失败: %s", e2)
+            else:
+                logger.debug("[memory] flush 跳过: %s", e)
         except Exception as e:
             logger.debug("[memory] flush 跳过: %s", e)
 

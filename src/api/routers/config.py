@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import logging
-
 from typing import Any, Literal
 
 from fastapi import APIRouter
@@ -18,6 +17,7 @@ from ..deps import (
     get_llm_config,
     get_memory_config,
     get_monologue_config,
+    get_motion_config,
     get_persona_config,
     reload,
     save_asr_config,
@@ -26,6 +26,7 @@ from ..deps import (
     save_llm_config,
     save_memory_config,
     save_monologue_config,
+    save_motion_config,
     save_persona_config,
 )
 
@@ -111,6 +112,17 @@ class MemoryConfigModel(BaseModel):
     recall_max_chars: int = Field(default=600, ge=0)
     recall_refresh_on_turn: bool = True
     auto_pick_enabled: bool = False
+
+
+class MotionConfigModel(BaseModel):
+    """MotionGenerator 独立 LLM 配置。
+
+    与对话 LLM 分离，可指向不同模型/API。api_key 留空则自动从 LLM 插件提取。
+    """
+    api_base: str = "https://api.deepseek.com"
+    api_key: str = ""
+    model: str = "deepseek-v4-pro"
+    timeout: float = Field(default=10.0, ge=1.0)
 
 
 class WhisperParams(BaseModel):
@@ -228,6 +240,23 @@ async def get_memory():
 async def update_memory(cfg: MemoryConfigModel):
     data = cfg.model_dump()
     save_memory_config(data)
+    return data
+
+
+# ---------- Motion ----------
+
+@router.get("/motion", response_model=MotionConfigModel)
+async def get_motion():
+    """返回 MotionGenerator 独立 LLM 配置。"""
+    logger.debug("GET /config/motion")
+    return get_motion_config()
+
+
+@router.put("/motion", response_model=MotionConfigModel)
+async def update_motion(cfg: MotionConfigModel):
+    """更新 MotionGenerator 独立 LLM 配置。热重载后生效。"""
+    data = cfg.model_dump()
+    save_motion_config(data)
     return data
 
 

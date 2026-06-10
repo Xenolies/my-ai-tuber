@@ -167,6 +167,35 @@
 
         <div class="config-card">
           <div class="config-card-head">
+            <h4>动作 LLM</h4>
+            <span class="hint" style="font-size:0.75rem">（MotionGenerator 独立模型）</span>
+            <div class="actions">
+              <button class="btn ghost" data-cfg="motion" data-act="reload">刷新</button>
+              <button class="btn primary" data-cfg="motion" data-act="save">保存</button>
+            </div>
+          </div>
+          <form id="form-motion" class="form" autocomplete="off">
+            <label>API Base
+              <input name="api_base" type="text" placeholder="https://api.deepseek.com" />
+            </label>
+            <label>API Key
+              <div class="input-with-toggle">
+                <input name="api_key" type="password" placeholder="留空则使用对话 LLM 的 key" />
+                <button type="button" class="toggle-vis" data-target="api_key" title="显示/隐藏">👁</button>
+              </div>
+            </label>
+            <label>Model
+              <input name="model" type="text" placeholder="deepseek-v4-pro" />
+            </label>
+            <label>超时（秒）
+              <input name="timeout" type="number" min="1" step="1" placeholder="10" />
+            </label>
+          </form>
+          <p class="status" id="status-motion"></p>
+        </div>
+
+        <div class="config-card">
+          <div class="config-card-head">
             <h4>长期记忆</h4>
             <div class="actions">
               <button class="btn ghost" data-cfg="memory" data-act="reload">刷新</button>
