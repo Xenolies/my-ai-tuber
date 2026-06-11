@@ -647,6 +647,9 @@ async function reloadConfig(name) {
         recall_max_chars: data.recall_max_chars,
         recall_refresh_on_turn: data.recall_refresh_on_turn ? "true" : "false",
         auto_pick_enabled: data.auto_pick_enabled ? "true" : "false",
+        data_dir: data.data_dir || "data/memory",
+        l2_compress_after_turns: data.l2_compress_after_turns ?? 20,
+        l2_promotion_min_age_days: data.l2_promotion_min_age_days ?? 1.0,
       });
     } else if (name === "motion") {
       const data = await jsonFetch("/config/motion");
@@ -717,6 +720,9 @@ async function saveConfig(name, btn) {
         { name: "recall_top_k", type: "number" },
         { name: "recall_threshold", type: "number" },
         { name: "recall_max_chars", type: "number" },
+        { name: "data_dir", type: "string" },
+        { name: "l2_compress_after_turns", type: "number" },
+        { name: "l2_promotion_min_age_days", type: "number" },
       ]);
       payload.enabled = form.elements.enabled.value === "true";
       payload.recall_refresh_on_turn = form.elements.recall_refresh_on_turn.value === "true";
@@ -835,8 +841,12 @@ async function loadMemory() {
   showMemoryHint("加载中…");
   setStatus($("status-memory-mgmt"), "", "");
   try {
-    const data = await jsonFetch("/memory/recent?limit=200");
-    renderMemoryStats(data || []);
+    // 并行拉 L3 记忆列表 + L2 统计
+    const [data, stats] = await Promise.all([
+      jsonFetch("/memory/recent?limit=200"),
+      jsonFetch("/memory/stats").catch(() => null),
+    ]);
+    renderMemoryStats(stats, data || []);
     renderMemoryTable(data || []);
     setStatus($("status-memory-mgmt"), `共 ${(data || []).length} 条`, "ok");
   } catch (e) {
@@ -845,12 +855,9 @@ async function loadMemory() {
   }
 }
 
-function renderMemoryStats(rows) {
+function renderMemoryStats(stats, rows) {
   const el = $("memory-stats");
   if (!el) return;
-  const total = rows.length;
-  const counts = {};
-  rows.forEach((r) => { counts[r.kind] = (counts[r.kind] || 0) + 1; });
   el.innerHTML = "";
   const addStat = (label, value) => {
     const item = document.createElement("span");
@@ -858,7 +865,23 @@ function renderMemoryStats(rows) {
     item.innerHTML = `${label} <strong>${value}</strong>`;
     el.appendChild(item);
   };
-  addStat("总计", total);
+
+  // L2 统计（来自 /memory/stats）
+  if (stats && stats.enabled !== undefined) {
+    addStat("L2·turns", stats.l2_turns ?? 0);
+    addStat("L2·facts", stats.l2_facts ?? 0);
+    addStat("L2·events", stats.l2_events ?? 0);
+    addStat("L2·archived", stats.l2_archived ?? 0);
+    addStat("L2·待压缩", stats.l2_uncompressed ?? 0);
+    addStat("L3·cache", stats.l3_cache_hits ?? 0);
+    return;
+  }
+
+  // 回退：旧版从 L3 列表统计
+  const total = rows.length;
+  const counts = {};
+  rows.forEach((r) => { counts[r.kind] = (counts[r.kind] || 0) + 1; });
+  addStat("L3 总计", total);
   Object.entries(KIND_LABELS).forEach(([k, label]) => {
     if (counts[k]) addStat(label, counts[k]);
   });
@@ -1073,6 +1096,43 @@ $("btn-clear-memory").addEventListener("click", async () => {
     unlock();
   }
 });
+
+// ---- L2 操作 ----
+
+async function l2Action(endpoint, label, confirmText) {
+  if (confirmText && !confirm(confirmText)) return;
+  setStatus($("status-memory-mgmt"), `${label}中…`, "");
+  try {
+    const res = await jsonFetch(endpoint, { method: "POST" });
+    const parts = [];
+    Object.entries(res || {}).forEach(([k, v]) => { if (k !== "errors") parts.push(`${k}=${JSON.stringify(v)}`); });
+    const errs = (res && res.errors) || [];
+    if (errs.length) parts.push(`错误: ${errs.join(", ")}`);
+    showToast(`${label}完成：${parts.join("，")}`, errs.length ? "warn" : "ok");
+    // 延迟刷新统计和列表
+    setTimeout(refreshMemoryView, 500);
+  } catch (e) {
+    showToast(`${label}失败：${e.message}`, "err");
+    setStatus($("status-memory-mgmt"), `${label}失败：${e.message}`, "err");
+  }
+}
+
+$("btn-mem-stats").addEventListener("click", async () => {
+  try {
+    const stats = await jsonFetch("/memory/stats");
+    renderMemoryStats(stats, []);
+    const lines = Object.entries(stats || {}).map(([k, v]) => `${k}: ${JSON.stringify(v)}`);
+    setStatus($("status-memory-mgmt"), lines.join(" | "), "ok");
+    showToast("统计已刷新", "ok");
+  } catch (e) {
+    showToast(`统计加载失败：${e.message}`, "err");
+    setStatus($("status-memory-mgmt"), `统计加载失败：${e.message}`, "err");
+  }
+});
+$("btn-mem-compress").addEventListener("click", () => l2Action("/memory/compress", "压缩"));
+$("btn-mem-promote").addEventListener("click", () => l2Action("/memory/promote", "晋升"));
+$("btn-mem-rebuild").addEventListener("click", () => l2Action("/memory/rebuild-index", "重建索引", "确定从 L2 facts 重建 L3 向量索引？将先清空现有向量库再全量重嵌。"));
+$("btn-mem-archive").addEventListener("click", () => l2Action("/memory/archive?before_days=30", "归档"));
 // Escape 关闭，Ctrl/Cmd+Enter 提交
 document.addEventListener("keydown", (e) => {
   if ($("modal-overlay").hidden) return;

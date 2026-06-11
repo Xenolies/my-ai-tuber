@@ -237,6 +237,16 @@
                 <option value="false">关</option>
               </select>
             </label>
+            <div class="form-section-label">L2 中期 JSONL 层</div>
+            <label>存储目录（data_dir）
+              <input name="data_dir" type="text" placeholder="data/memory" />
+            </label>
+            <label>压缩触发阈值（轮次）
+              <input name="l2_compress_after_turns" type="number" min="5" step="1" placeholder="如 20" />
+            </label>
+            <label>晋升最小年龄（天）
+              <input name="l2_promotion_min_age_days" type="number" min="0" step="0.5" placeholder="如 1.0" />
+            </label>
           </form>
           <p class="status" id="status-memory"></p>
         </div>
@@ -365,6 +375,17 @@
           <button class="btn primary" id="btn-add-memory">新增</button>
           <button class="btn danger" id="btn-clear-memory">清空全部</button>
         </div>
+      </div>
+
+      <!-- L2 操作栏 -->
+      <div class="l2-toolbar" id="l2-toolbar">
+        <span class="l2-label">L2 中期层</span>
+        <button class="btn ghost btn-sm" id="btn-mem-stats">📊 统计</button>
+        <button class="btn ghost btn-sm" id="btn-mem-compress">🗜 压缩</button>
+        <button class="btn ghost btn-sm" id="btn-mem-promote">⬆ 晋升</button>
+        <button class="btn ghost btn-sm" id="btn-mem-rebuild">🔁 重建索引</button>
+        <button class="btn ghost btn-sm" id="btn-mem-archive">📦 归档</button>
+        <span class="hint" style="margin-left:auto">压缩=对话→事实卡 | 晋升=事实→向量库 | 重建=全量重嵌</span>
       </div>
 
       <!-- 统计条 -->
