@@ -43,6 +43,12 @@
       <excludeFolder url="file://$MODULE_DIR$/models/summarizer/Qwen" />
       <excludeFolder url="file://$MODULE_DIR$/docs/VTubeStudio-master" />
       <excludeFolder url="file://$MODULE_DIR$/models/tts/Qwen3-TTS-12Hz-1.7B-Base" />
+      <excludeFolder url="file://$MODULE_DIR$/data" />
+      <excludeFolder url="file://$MODULE_DIR$/models" />
+      <excludeFolder url="file://$MODULE_DIR$/tests/tests" />
+      <excludeFolder url="file://$MODULE_DIR$/tests/tests/output" />
+      <excludeFolder url="file://$MODULE_DIR$/.codegraph" />
+      <excludeFolder url="file://$MODULE_DIR$/.reasonix" />
     </content>
     <orderEntry type="inheritedJdk" />
     <orderEntry type="sourceFolder" forTests="false" />

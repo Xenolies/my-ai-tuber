@@ -5,16 +5,13 @@ edge-tts 是基于 Edge 浏览器朗读功能的免费 TTS 库，免 API key、�
 """
 from __future__ import annotations
 
-import logging
-
 import asyncio
-import queue
+import logging
 from concurrent.futures import ThreadPoolExecutor
-from typing import Iterator
 
 import edge_tts
 
-from .base import BaseTTS, split_sentences
+from .base import BaseTTS
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +43,8 @@ class EdgeTTS(BaseTTS):
         self.volume = volume
         # 单 worker 串行：保证一次只有一个 event loop 运行 edge-tts
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="edge-tts")
+        # 复用单个 event loop（max_workers=1，无线程安全问题）
+        self._loop: asyncio.AbstractEventLoop | None = None
 
     async def _synthesize_async(self, text: str, voice: str, rate: str, volume: str) -> bytes:
         """edge-tts 原生异步流式接口；把所有 audio chunk 拼成完整 mp3。"""
@@ -56,13 +55,11 @@ class EdgeTTS(BaseTTS):
                 chunks.append(chunk["data"])
         return b"".join(chunks)
 
-    def _run_in_new_loop(self, text: str, voice: str, rate: str, volume: str) -> bytes:
-        # 每次合成都新建 loop，避免跨调用的状态污染
-        loop = asyncio.new_event_loop()
-        try:
-            return loop.run_until_complete(self._synthesize_async(text, voice, rate, volume))
-        finally:
-            loop.close()
+    def _run_in_loop(self, text: str, voice: str, rate: str, volume: str) -> bytes:
+        # 复用 loop：max_workers=1 保证只有本线程访问，无需锁
+        if self._loop is None:
+            self._loop = asyncio.new_event_loop()
+        return self._loop.run_until_complete(self._synthesize_async(text, voice, rate, volume))
 
     def synthesize(self, text: str, **kwargs) -> bytes:
         voice = kwargs.get("voice", self.voice)
@@ -70,10 +67,13 @@ class EdgeTTS(BaseTTS):
         voice = kwargs.get("voice", self.voice)
         rate = kwargs.get("rate", self.rate)
         volume = kwargs.get("volume", self.volume)
-        future = self._executor.submit(self._run_in_new_loop, text, voice, rate, volume)
+        future = self._executor.submit(self._run_in_loop, text, voice, rate, volume)
         return future.result()
 
     def on_unregister(self) -> None:
         logger.info("EdgeTTS 线程池关闭")
+        if self._loop is not None:
+            self._loop.close()
+            self._loop = None
         # wait=False：进程退出时不阻塞，未完成的合成会被丢弃
         self._executor.shutdown(wait=False)

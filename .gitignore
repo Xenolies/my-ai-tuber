@@ -26,3 +26,7 @@ __pycache__/
 # ── 测试临时文件 ──
 /tests/test_api.py
 /tests/tests/
+/.reasonix/
+/.codegraph/
+/reasonix.toml
+.idea/

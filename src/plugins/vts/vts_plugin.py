@@ -11,10 +11,9 @@ VTS 协议：WebSocket（默认 ws://127.0.0.1:8001），所有请求都是 JSON
 """
 from __future__ import annotations
 
-import logging
-
 import asyncio
 import json
+import logging
 import queue
 import threading
 from pathlib import Path
@@ -269,18 +268,31 @@ class VTSPlugin(BaseVTS):
     # ---- 轮询追踪参数 ----
 
     async def _fetch_params(self, ws: ClientConnection) -> dict[str, float]:
-        """逐个参数请求（VTS 协议没有批量 get）。"""
-        result: dict[str, float] = {}
-        for name in TRACKING_PARAMS:
+        """流水线请求所有追踪参数。
+
+        VTS 协议不支持批量 get，但 WebSocket 是全双工的——先一口气发完
+        所有请求，再按序收响应，把 19 次往返降到 1 次往返+处理时间。
+        """
+        names = list(TRACKING_PARAMS)
+        if not names:
+            return {}
+
+        # 1) 一口气发出所有请求
+        for name in names:
             msg = self._make_msg("ParameterValueRequest", {"name": name})
             await ws.send(json.dumps(msg))
+
+        # 2) 按序收响应（VTS 单线程处理，响应顺序 = 请求顺序）
+        result: dict[str, float] = {}
+        timeout_per = min(5.0, max(1.0, 30.0 / len(names)))  # 每个响应最多等 5s
+        for name in names:
             try:
-                resp = await self._recv_json(ws, timeout=5)
+                resp = await self._recv_json(ws, timeout=timeout_per)
                 val = resp.get("data", {}).get("value")
                 if val is not None:
                     result[name] = float(val)
             except asyncio.TimeoutError:
-                # 单参数超时就放弃本轮（下一轮重试）
+                # 后续响应放弃本轮（下一轮重试）
                 break
         return result
 

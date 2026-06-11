@@ -297,7 +297,7 @@ def reload() -> dict:
     logger.info("[reload] 热重载完成")
     return {
         "plugins": list(_pm._plugins.keys()),
-        "monologue_running": _live._mono_running.is_set(),
+        "monologue_running": _live._mono.running,
     }
 
 

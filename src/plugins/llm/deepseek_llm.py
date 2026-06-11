@@ -1,10 +1,9 @@
 """DeepSeek API 接入。OpenAI 兼容协议（``/v1/chat/completions``）。"""
 from __future__ import annotations
 
+import json
 import logging
 import time
-
-import json
 from typing import Iterator
 
 import httpx
@@ -23,7 +22,7 @@ class DeepSeekLLM(BaseLLM):
         api_key: str = "",
         model: str = "deepseek-v4-pro",
         system_prompt: str = "",
-        timeout: float = 60.0,
+        timeout: float = 30.0,
         name: str | None = None,
     ):
         super().__init__(name)
@@ -36,15 +35,20 @@ class DeepSeekLLM(BaseLLM):
         self._client: httpx.Client | None = None
 
     def on_register(self) -> None:
-        logger.info("DeepSeek 连接 %s", self.api_base)
-        # 共用一个 Client，复用连接池
+        logger.info("DeepSeek 连接 %s timeout=%.0fs", self.api_base, self.timeout)
+        # 分层超时：connect 10s / read+write 用配置值 / pool 5s
         self._client = httpx.Client(
             base_url=self.api_base,
             headers={
                 "Authorization": f"Bearer {self.api_key}",
                 "Content-Type": "application/json",
             },
-            timeout=self.timeout,
+            timeout=httpx.Timeout(
+                connect=10.0,
+                read=self.timeout,
+                write=self.timeout,
+                pool=5.0,
+            ),
         )
 
     def on_unregister(self) -> None:
