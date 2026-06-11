@@ -145,6 +145,15 @@ class MilvusMemory(BaseMemory):
             client_kwargs["token"] = self._token
         client = MilvusClient(**client_kwargs)
 
+        # ---- Monkey-patch milvus_lite manifest.save（Windows os.rename 修复） ----
+        # milvus-lite 用 os.rename(.tmp → .json) 写 manifest，Windows 上目标已存在
+        # 时抛 FileExistsError (WinError 183)。os.replace 跨平台原子替换，根治此问题。
+        if not self._is_remote:
+            try:
+                self._patch_milvus_manifest()
+            except Exception:
+                pass
+
         if not client.has_collection(collection_name=self._collection):
             schema = client.create_schema(auto_id=True, enable_dynamic_field=False)
             schema.add_field("id", DataType.INT64, is_primary=True)
@@ -209,6 +218,87 @@ class MilvusMemory(BaseMemory):
             self._client = None
 
     @staticmethod
+    def _patch_milvus_manifest() -> None:
+        """Monkey-patch milvus_lite.storage.manifest.Manifest.save。
+
+        milvus-lite 第 125 行用 ``os.rename(.tmp → .json)`` 做原子提交，
+        Windows 上目标已存在时抛 FileExistsError (WinError 183)。
+        将 os.rename 替换为跨平台原子覆盖的 os.replace。
+        """
+        import milvus_lite.storage.manifest as _mf
+        import os as _os
+
+        _save_orig = _mf.Manifest.save
+        if getattr(_save_orig, "_patched_replace", False):
+            return
+
+        # 在 milvus_lite.storage.manifest 模块作用域注入 os_replace
+        _mf._os_rename = _os.rename   # 保留原始引用（调试用）
+        _mf.os.rename = _os.replace   # 替换模块内的 os.rename → os.replace
+
+        def _patched_save(self: Any) -> None:
+            """与原始 save() 完全一致，仅 os.rename → os.replace。
+
+            添加详细调试日志，便于排查 Windows 上的 manifest 写入问题。
+            """
+            _os.makedirs(self._data_dir, exist_ok=True)
+            new_version = self._version + 1
+            payload = self._to_payload()
+            payload["version"] = new_version
+            target_path = _os.path.join(self._data_dir, _mf.MANIFEST_FILENAME)
+            prev_path = _os.path.join(self._data_dir, _mf.MANIFEST_PREV_FILENAME)
+            tmp_path = _os.path.join(self._data_dir, _mf.MANIFEST_TMP_FILENAME)
+
+            logger.debug("[mem-manifest] save v%d target=%s", new_version, target_path)
+            try:
+                # 1. dump tmp + fsync
+                with open(tmp_path, "w", encoding="utf-8") as f:
+                    import json as _json
+                    _json.dump(payload, f, indent=2, sort_keys=True, ensure_ascii=False)
+                    f.flush()
+                    _os.fsync(f.fileno())
+                logger.debug("[mem-manifest] tmp written: %s (%d bytes)", tmp_path, _os.path.getsize(tmp_path))
+
+                # 2. copy current → prev (best-effort)
+                if _os.path.exists(target_path):
+                    try:
+                        import shutil as _shutil
+                        _shutil.copy2(target_path, prev_path)
+                        logger.debug("[mem-manifest] .prev backup ok: %s", prev_path)
+                    except OSError as e:
+                        _mf.logger.warning("manifest: failed to create .prev backup: %s", e)
+                        logger.debug("[mem-manifest] .prev backup skipped: %s", e)
+
+                # 3. ★ os.replace（跨平台原子覆盖）
+                logger.debug("[mem-manifest] commit: os.replace(%s → %s)", tmp_path, target_path)
+                _os.replace(tmp_path, target_path)
+                logger.debug("[mem-manifest] commit ok v%d", new_version)
+            except BaseException:
+                logger.debug("[mem-manifest] save FAILED, cleaning tmp: %s", tmp_path, exc_info=True)
+                try:
+                    _os.remove(tmp_path)
+                except OSError:
+                    pass
+                raise
+
+            # 4. bump version
+            self._version = new_version
+
+            # 5. fsync dir
+            try:
+                dir_fd = _os.open(self._data_dir, _os.O_RDONLY)
+                try:
+                    _os.fsync(dir_fd)
+                finally:
+                    _os.close(dir_fd)
+            except OSError:
+                pass
+
+        _patched_save._patched_replace = True  # type: ignore[attr-defined]
+        _mf.Manifest.save = _patched_save
+        logger.info("[memory] 已对 milvus_lite manifest.save 应用 os.replace 补丁")
+
+    @staticmethod
     def _cleanup_milvus_tmp(db_dir: str) -> None:
         """清理 milvus-lite 残留的 .tmp 文件（Windows 崩溃/杀进程所致）。
 
@@ -239,38 +329,54 @@ class MilvusMemory(BaseMemory):
 
         Windows 的 os.rename 不支持原子覆盖（不像 POSIX），两个 flush 间隔过短
         或上次崩溃留 .tmp 时都会撞 FileExistsError (WinError 183)。
-        遇到此错误时删除目标 .json 后重试一次。
+
+        注：milvus_lite 的 OSError 被 pymilvus 包装为 MilvusException，
+        因此需同时 catch 两种异常类型（monkey-patch 已从根因修复，此处兜底）。
         """
         now = time.perf_counter()
         if now - self._last_flush_ts < 1.0:
             return
-        try:
+
+        def _do_flush() -> None:
             self._client.flush(collection_name=self._collection)
-            MilvusMemory._last_flush_ts = now
-        except OSError as e:
-            # WinError 183 = 目标文件已存在（os.rename 在 Windows 上的行为）
-            if getattr(e, "winerror", None) == 183:
-                import os, glob
-                logger.debug("[memory] flush 遇到 WinError 183，清理残留后重试")
-                col_dir = os.path.join(
-                    os.path.dirname(os.path.abspath(self._uri)),
-                    "collections", self._collection,
-                )
-                for pattern in ("*.tmp", "manifest.json.prev"):
-                    for p in glob.glob(os.path.join(col_dir, pattern)):
+
+        for _attempt in range(2):
+            try:
+                _do_flush()
+                MilvusMemory._last_flush_ts = now
+                return
+            except OSError as e:
+                if getattr(e, "winerror", None) != 183:
+                    logger.debug("[memory] flush 跳过: %s", e)
+                    return
+                logger.debug("[memory] flush 遇到 WinError 183（OSError），清理残留后重试")
+            except Exception as e:
+                # pymilvus 将 milvus_lite 的 OSError 包装为 MilvusException
+                msg = str(e)
+                if "WinError 183" not in msg and "FileExistsError" not in msg:
+                    logger.debug("[memory] flush 跳过: %s", e)
+                    return
+                logger.debug("[memory] flush 遇到 WinError 183（包装异常），清理残留后重试")
+
+            # 清理残留 .tmp 后重试
+            import os as _os
+            db_dir = _os.path.dirname(_os.path.abspath(self._uri))
+            col_dir = _os.path.join(db_dir, "collections", self._collection)
+            if _os.path.isdir(col_dir):
+                for entry in _os.listdir(col_dir):
+                    if entry.endswith(".tmp") or entry.endswith(".prev"):
+                        p = _os.path.join(col_dir, entry)
                         try:
-                            os.remove(p)
+                            _os.remove(p)
                         except OSError:
                             pass
-                try:
-                    self._client.flush(collection_name=self._collection)
-                    MilvusMemory._last_flush_ts = now
-                except Exception as e2:
-                    logger.debug("[memory] flush 重试仍失败: %s", e2)
-            else:
-                logger.debug("[memory] flush 跳过: %s", e)
-        except Exception as e:
-            logger.debug("[memory] flush 跳过: %s", e)
+
+        # 第二次尝试（_attempt=1 已执行，此处是第三次也失败后的兜底）
+        try:
+            _do_flush()
+            MilvusMemory._last_flush_ts = now
+        except Exception as e2:
+            logger.debug("[memory] flush 重试仍失败: %s", e2)
 
     def store(self, content: str, kind: str = "turn", meta: dict | None = None) -> str:
         if self._client is None:

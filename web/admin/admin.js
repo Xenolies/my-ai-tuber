@@ -1,5 +1,5 @@
 /* eslint-disable */
-// 管理后台前端逻辑
+// 管理后台前端逻辑（Material Design 版本）
 //   - 直播：启动/停止/状态轮询 + 监控指标
 //   - 插件 / LLM / 人设：懒加载，切到对应 tab 才请求
 //   - 全部用 textContent 渲染用户内容，避免弹幕里的 HTML 被解释
@@ -12,17 +12,17 @@ const $ = (id) => document.getElementById(id);
 
 function setStatus(el, msg, kind) {
   el.textContent = msg || "";
-  el.className = "status " + (kind || "");
+  const color = kind === "ok" ? "text-green-600" : kind === "err" ? "text-red-500" : kind === "warn" ? "text-amber-500" : "";
+  el.className = "text-sm min-h-[20px] " + color;
 }
 
 function setMetric(el, text, kind) {
   el.textContent = text;
-  el.className = "metric-value " + (kind || "");
+  const color = kind === "ok" ? "text-green-600" : kind === "err" ? "text-red-500" : kind === "warn" ? "text-amber-500" : "text-gray-900";
+  el.className = "text-base font-semibold tracking-tight " + color;
 }
 
 async function jsonFetch(url, init, timeoutMs = 30000) {
-  // 给 fetch 套 AbortController：默认 30s 超时。LLM 流式或 ASR 模型首次加载较慢，
-  // 30s 是经验值；如果某些调用确定要更长，调用方传 timeoutMs 覆盖。
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   let resp;
@@ -44,7 +44,6 @@ async function jsonFetch(url, init, timeoutMs = 30000) {
     if (data && data.detail !== undefined) {
       const d = data.detail;
       if (Array.isArray(d)) {
-        // FastAPI 校验错误：每项 {loc, msg, type}
         detail = d.map((it) => {
           const loc = Array.isArray(it.loc) ? it.loc.join(".") : "";
           return `${loc}: ${it.msg || it.type || JSON.stringify(it)}`;
@@ -60,36 +59,42 @@ async function jsonFetch(url, init, timeoutMs = 30000) {
   return data;
 }
 
-/** 给按钮加 loading 态，返回还原函数 */
 function lockBtn(btn) {
   if (!btn) return () => {};
   const original = btn.textContent;
-  btn.classList.add("loading");
+  btn.classList.add("opacity-40", "pointer-events-none");
   btn.disabled = true;
   return () => {
-    btn.classList.remove("loading");
+    btn.classList.remove("opacity-40", "pointer-events-none");
     btn.disabled = false;
     btn.textContent = original;
   };
 }
 
-/** Toast 通知：右上角弹出，3s 后自动消失 */
-function showToast(msg, type = "ok") {
+/** Material Snackbar 风格 Toast */
+function showToast(msg, type) {
+  type = type || "ok";
   const container = $("toast-container");
   if (!container) return;
   const el = document.createElement("div");
-  el.className = `toast ${type}`;
-  el.textContent = msg;
+  const bg = type === "ok" ? "bg-gray-900" : type === "err" ? "bg-red-600" : "bg-amber-600";
+  el.className = `toast-enter px-5 py-3 rounded-btn text-sm font-medium text-white shadow-e3 flex items-center gap-2 ${bg}`;
+  // 添加小图标
+  const icon = document.createElement("span");
+  icon.className = "material-symbols-outlined text-lg";
+  icon.textContent = type === "ok" ? "check_circle" : type === "err" ? "error" : "warning";
+  el.appendChild(icon);
+  el.appendChild(document.createTextNode(msg));
   container.appendChild(el);
   setTimeout(() => {
-    el.classList.add("fade-out");
+    el.classList.add("toast-leave");
     el.addEventListener("animationend", () => el.remove());
-  }, 3000);
+  }, 3500);
 }
 
-/** 创建 li 节点，所有文本字段都走 textContent 防 XSS */
 function createEntryLi(parts) {
   const li = document.createElement("li");
+  li.className = "px-5 py-3 flex items-center gap-3 text-sm";
   parts.forEach((p) => {
     if (typeof p === "string") {
       const span = document.createElement("span");
@@ -104,7 +109,7 @@ function createEntryLi(parts) {
 
 function makeDot() {
   const dot = document.createElement("span");
-  dot.className = "dot";
+  dot.className = "w-2.5 h-2.5 rounded-full bg-green-500 shrink-0";
   return dot;
 }
 
@@ -115,23 +120,26 @@ function makeSpan(cls, text) {
   return s;
 }
 
-// 角色 chip：role ∈ {admin, guard, sc, user}；user 返回 null（不显示），
-// 其他返回带 src-tag role-XXX 类的 span 节点。
 const ROLE_LABELS = { admin: "管理员", guard: "舰长", sc: "SC" };
+const ROLE_COLORS = {
+  admin: "bg-amber-100 text-amber-700",
+  guard: "bg-red-100 text-red-700",
+  sc: "bg-purple-100 text-purple-700",
+};
 function makeRoleChip(role) {
   if (!role || role === "user") return null;
   const label = ROLE_LABELS[role];
   if (!label) return null;
-  return makeSpan(`src-tag role-${role}`, label);
+  return makeSpan(`text-xs px-2 py-0.5 rounded-chip font-medium shrink-0 ${ROLE_COLORS[role] || ""}`, label);
 }
 
 // ====================================================================
-// Tab：懒加载 + 切换时通知
+// Tab 切换
 // ====================================================================
 
 const tabLoaded = new Set();
 const TAB_LOADERS = {
-  live: () => loadLive(),
+  live: () => reloadLiveTab(),
   plugins: () => loadPlugins(),
   llm: () => loadLLM(),
   persona: () => loadPersona(),
@@ -140,12 +148,17 @@ const TAB_LOADERS = {
 
 function activateTab(name) {
   document.querySelectorAll(".tab").forEach((b) => {
-    b.classList.toggle("active", b.dataset.tab === name);
+    const isActive = b.dataset.tab === name;
+    b.classList.toggle("border-primary-600", isActive);
+    b.classList.toggle("text-primary-600", isActive);
+    b.classList.toggle("border-transparent", !isActive);
+    b.classList.toggle("text-gray-500", !isActive);
   });
   document.querySelectorAll(".panel").forEach((p) => {
-    p.classList.toggle("active", p.id === `panel-${name}`);
+    const show = p.id === `panel-${name}`;
+    p.classList.toggle("hidden", !show);
+    p.classList.toggle("block", show);
   });
-  // 首次激活才拉数据；之后切回来用已有数据
   if (!tabLoaded.has(name)) {
     tabLoaded.add(name);
     const loader = TAB_LOADERS[name];
@@ -158,14 +171,15 @@ document.querySelectorAll(".tab").forEach((btn) => {
 });
 
 function currentTab() {
-  return document.querySelector(".tab.active")?.dataset.tab;
+  const active = document.querySelector(".tab.border-primary-600");
+  return active ? active.dataset.tab : null;
 }
 
 // ====================================================================
-// 直播：启停 + 轮询
+// 直播
 // ====================================================================
 
-let liveProtectUntil = 0; // 启停操作后短暂保护期，避免轮询覆盖反馈文案
+let liveProtectUntil = 0;
 
 async function loadLive(silent) {
   const status = $("status-live");
@@ -174,11 +188,7 @@ async function loadLive(silent) {
     const data = await jsonFetch("/live/status");
     renderLive(data);
     if (Date.now() >= liveProtectUntil) {
-      setStatus(
-        status,
-        data.running ? `运行中（${data.source}）` : "已停止",
-        data.running ? "ok" : ""
-      );
+      setStatus(status, data.running ? `运行中（${data.source}）` : "已停止", data.running ? "ok" : "");
     }
   } catch (e) {
     if (Date.now() >= liveProtectUntil) {
@@ -188,12 +198,7 @@ async function loadLive(silent) {
 }
 
 function renderLive(data) {
-  // 监控指标
-  setMetric(
-    $("metric-running"),
-    data.running ? "运行中" : "已停止",
-    data.running ? "ok" : ""
-  );
+  setMetric($("metric-running"), data.running ? "运行中" : "已停止", data.running ? "ok" : "");
   setMetric($("metric-source"), data.source || "——");
 
   const last = data.last_reply;
@@ -205,13 +210,8 @@ function renderLive(data) {
     setMetric($("metric-emotion"), "——");
   }
 
-  setMetric(
-    $("metric-monologue"),
-    data.monologue_running ? "运行中" : "已停止",
-    data.monologue_running ? "ok" : ""
-  );
+  setMetric($("metric-monologue"), data.monologue_running ? "运行中" : "已停止", data.monologue_running ? "ok" : "");
 
-  // 队列长度：>50 红、>10 橙、否则正常
   const qs = data.queue_size ?? 0;
   const qKind = qs > 50 ? "err" : qs > 10 ? "warn" : "";
   setMetric($("metric-queue"), String(qs), qKind);
@@ -219,11 +219,7 @@ function renderLive(data) {
   const caps = [];
   if (data.asr_available) caps.push("ASR");
   if (data.danmaku_available) caps.push("弹幕");
-  setMetric(
-    $("metric-capability"),
-    caps.length ? caps.join(" / ") : "无",
-    caps.length ? "" : "warn"
-  );
+  setMetric($("metric-capability"), caps.length ? caps.join(" / ") : "无", caps.length ? "" : "warn");
 
   // 最近输入
   const inputsEl = $("live-inputs");
@@ -231,23 +227,21 @@ function renderLive(data) {
   const inputs = data.recent_inputs || [];
   if (!inputs.length) {
     const li = document.createElement("li");
-    li.className = "hint";
+    li.className = "text-gray-400 italic text-sm text-center py-8";
     li.textContent = "尚无";
     inputsEl.appendChild(li);
   } else {
-    // 倒序：最新在上
     inputs.slice().reverse().forEach((it) => {
       const isDanmaku = it.source === "danmaku";
-      const parts = [
-        makeSpan(`src-tag ${isDanmaku ? "danmaku" : "asr"}`, isDanmaku ? "弹幕" : "语音"),
-      ];
-      // 非 user 角色加一个 chip 标记身份（admin / 舰长 / SC）
-      const roleChip = makeRoleChip(it.role);
-      if (roleChip) parts.push(roleChip);
-      parts.push(makeSpan("user", it.user || ""));
-      parts.push(makeSpan("text", it.text || ""));
-      const li = createEntryLi(parts);
-      inputsEl.appendChild(li);
+      const sCls = isDanmaku
+        ? "text-xs px-2 py-0.5 rounded-chip font-medium shrink-0 bg-primary-100 text-primary-600"
+        : "text-xs px-2 py-0.5 rounded-chip font-medium shrink-0 bg-blue-100 text-blue-600";
+      const parts = [makeSpan(sCls, isDanmaku ? "弹幕" : "语音")];
+      const rc = makeRoleChip(it.role);
+      if (rc) parts.push(rc);
+      parts.push(makeSpan("text-gray-400 text-sm shrink-0", it.user || ""));
+      parts.push(makeSpan("text-gray-800 text-sm break-all", it.text || ""));
+      inputsEl.appendChild(createEntryLi(parts));
     });
   }
 
@@ -256,7 +250,7 @@ function renderLive(data) {
   replyEl.replaceChildren();
   if (!last) {
     const p = document.createElement("p");
-    p.className = "hint";
+    p.className = "text-gray-400 italic m-0";
     p.textContent = "尚无";
     replyEl.appendChild(p);
   } else {
@@ -264,14 +258,14 @@ function renderLive(data) {
     const reply = last.clean_text || "";
 
     const inputLine = document.createElement("div");
-    inputLine.className = "input-line";
-    inputLine.appendChild(makeSpan("label", "输入"));
+    inputLine.className = "text-gray-400 mb-2 break-all text-sm";
+    inputLine.appendChild(makeSpan("text-xs text-gray-400 mr-2 font-medium", "输入"));
     inputLine.appendChild(document.createTextNode(input));
     replyEl.appendChild(inputLine);
 
     const replyLine = document.createElement("div");
-    replyLine.className = "reply-line";
-    replyLine.appendChild(makeSpan("label", "回复"));
+    replyLine.className = "text-gray-800 break-all text-sm";
+    replyLine.appendChild(makeSpan("text-xs text-gray-400 mr-2 font-medium", "回复"));
     replyLine.appendChild(document.createTextNode(reply));
     replyEl.appendChild(replyLine);
   }
@@ -283,7 +277,6 @@ async function startLive() {
   const source = $("live-source").value || null;
   const unlock = lockBtn(btn);
   setStatus(status, "启动中…", "");
-  // 启动期至少 2s 内不让轮询覆盖反馈
   liveProtectUntil = Date.now() + 2000;
   try {
     const data = await jsonFetch("/live/start", {
@@ -339,7 +332,6 @@ async function monoAction(action) {
 $("btn-mono-start").addEventListener("click", () => monoAction("start"));
 $("btn-mono-stop").addEventListener("click", () => monoAction("stop"));
 
-// ---- 管理员文字注入 ----
 async function injectText() {
   const input = $("inject-input");
   const text = input.value.trim();
@@ -354,7 +346,6 @@ async function injectText() {
     });
     input.value = "";
     showToast("已发送", "ok");
-    // 短暂延迟后刷新状态，让回复有时间生成
     setTimeout(() => loadLive(true), 2000);
   } catch (e) {
     showToast(`发送失败：${e.message}`, "err");
@@ -368,7 +359,6 @@ $("inject-input").addEventListener("keydown", (e) => {
   if (e.key === "Enter") injectText();
 });
 
-// 轮询：仅当 1) 在直播 tab 2) 页面可见 时拉
 setInterval(() => {
   if (document.hidden) return;
   if (currentTab() !== "live") return;
@@ -376,10 +366,7 @@ setInterval(() => {
 }, 3000);
 
 document.addEventListener("visibilitychange", () => {
-  // 页面切回前台时立刻刷新一次，避免显示陈旧数据
-  if (!document.hidden && currentTab() === "live") {
-    loadLive(true);
-  }
+  if (!document.hidden && currentTab() === "live") loadLive(true);
 });
 
 // ====================================================================
@@ -389,16 +376,15 @@ document.addEventListener("visibilitychange", () => {
 async function loadPlugins() {
   const list = $("plugin-list");
   list.replaceChildren();
-  list.innerHTML = '<p class="hint">加载中…</p>';
+  list.innerHTML = '<p class="text-sm text-gray-400 italic text-center py-10">加载中…</p>';
   try {
     const data = await jsonFetch("/plugins");
     const names = (data && data.plugins) || [];
     list.replaceChildren();
     if (!names.length) {
-      list.innerHTML = '<p class="hint">没有已注册的插件</p>';
+      list.innerHTML = '<p class="text-sm text-gray-400 italic text-center py-10">没有已注册的插件</p>';
       return;
     }
-    // 按 kind 分组（name 格式 = kind.impl）
     const groups = {};
     names.forEach((n) => {
       const kind = n.includes(".") ? n.split(".")[0] : "other";
@@ -407,22 +393,22 @@ async function loadPlugins() {
     });
     Object.entries(groups).forEach(([kind, plugins]) => {
       const title = document.createElement("div");
-      title.className = "plugin-group-title";
+      title.className = "text-xs font-semibold text-gray-400 uppercase tracking-wide mt-5 mb-2 first:mt-0";
       title.textContent = kind.toUpperCase();
       list.appendChild(title);
       const grid = document.createElement("div");
-      grid.className = "plugin-grid";
+      grid.className = "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3";
       plugins.forEach((name) => {
         const card = document.createElement("div");
-        card.className = "plugin-card";
-        card.innerHTML = `<span class="dot"></span><span class="plugin-name">${name}</span><span class="plugin-kind">${kind}</span>`;
+        card.className = "bg-surface rounded-card shadow-e1 p-4 flex items-center gap-3 md-hover";
+        card.innerHTML = `<span class="w-2.5 h-2.5 rounded-full bg-green-500 shrink-0"></span><span class="text-sm font-semibold text-gray-800">${name}</span><span class="text-xs text-gray-400 ml-auto bg-surface-100 px-2 py-0.5 rounded-chip">${kind}</span>`;
         grid.appendChild(card);
       });
       list.appendChild(grid);
     });
   } catch (e) {
     list.replaceChildren();
-    list.innerHTML = `<p class="hint">加载失败：${e.message}</p>`;
+    list.innerHTML = `<p class="text-sm text-gray-400 italic text-center py-10">加载失败：${e.message}</p>`;
   }
 }
 
@@ -437,10 +423,7 @@ async function loadLLM() {
   setStatus(status, "加载中…", "");
   try {
     const data = await jsonFetch("/config/llm");
-    const form = $("form-llm");
-    ["api_base", "api_key", "model"].forEach((k) => {
-      if (form[k]) form[k].value = data[k] ?? "";
-    });
+    fillForm($("form-llm"), data);
     setStatus(status, "已加载", "ok");
   } catch (e) {
     setStatus(status, `加载失败：${e.message}`, "err");
@@ -449,26 +432,23 @@ async function loadLLM() {
 
 async function saveLLM() {
   const status = $("status-llm");
-  const form = $("form-llm");
   const btn = $("btn-save-llm");
-  const payload = {
-    api_base: form.api_base.value.trim(),
-    api_key: form.api_key.value,
-    model: form.model.value.trim(),
-  };
   const unlock = lockBtn(btn);
   setStatus(status, "保存中…", "");
   try {
+    const payload = readForm($("form-llm"), [
+      { name: "api_base", type: "string" },
+      { name: "api_key", type: "string" },
+      { name: "model", type: "string" },
+    ]);
     await jsonFetch("/config/llm", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
     setStatus(status, "已保存（重启服务后生效）", "ok");
-    showToast("LLM 配置已保存", "ok");
   } catch (e) {
     setStatus(status, `保存失败：${e.message}`, "err");
-    showToast("保存失败", "err");
   } finally {
     unlock();
   }
@@ -477,29 +457,19 @@ async function saveLLM() {
 $("btn-reload-llm").addEventListener("click", loadLLM);
 $("btn-save-llm").addEventListener("click", saveLLM);
 
-// API Key 显示/隐藏切换（通用：所有 .toggle-vis 按钮）
+// API Key 密码框切换
 document.addEventListener("click", (e) => {
-  const btn = e.target.closest(".toggle-vis");
+  const btn = e.target.closest("[data-target]");
   if (!btn) return;
-  const targetId = btn.dataset.target;
-  let input;
-  if (targetId) {
-    // data-target 是 input name，优先在按钮所在 form 里找
-    const form = btn.closest("form");
-    if (form) {
-      input = form.elements[targetId];
-    }
-    if (!input) {
-      input = document.querySelector(`input[name="${targetId}"]`);
-    }
-  } else {
-    // 兼容旧 LLM 面板的 btn-toggle-apikey
-    input = $("form-llm")?.elements?.api_key;
-  }
-  if (!input) return;
-  const isHidden = input.type === "password";
-  input.type = isHidden ? "text" : "password";
-  btn.textContent = isHidden ? "🙈" : "👁";
+  const targetName = btn.dataset.target;
+  const form = btn.closest("form");
+  if (!form) return;
+  const input = form.elements[targetName];
+  if (!input || input.type !== "password") return;
+  input.type = "text";
+  const revert = () => { input.type = "password"; document.removeEventListener("blur", revert, true); };
+  input.focus();
+  input.addEventListener("blur", revert, { once: true });
 });
 
 // ====================================================================
@@ -508,72 +478,69 @@ document.addEventListener("click", (e) => {
 
 async function loadPersona() {
   const status = $("status-persona");
-  const editor = $("persona-editor");
   setStatus(status, "加载中…", "");
   try {
     const data = await jsonFetch("/config/persona");
-    editor.value = JSON.stringify(data, null, 2);
+    $("persona-editor").value = JSON.stringify(data, null, 2);
     setStatus(status, "已加载", "ok");
   } catch (e) {
     setStatus(status, `加载失败：${e.message}`, "err");
   }
 }
 
-function formatPersona() {
-  const status = $("status-persona");
-  const editor = $("persona-editor");
-  try {
-    const obj = JSON.parse(editor.value);
-    editor.value = JSON.stringify(obj, null, 2);
-    setStatus(status, "已格式化", "ok");
-  } catch (e) {
-    setStatus(status, `JSON 格式错误：${e.message}`, "err");
-  }
-}
-
 async function savePersona() {
   const status = $("status-persona");
-  const editor = $("persona-editor");
   const btn = $("btn-save-persona");
-  let payload;
-  try {
-    payload = JSON.parse(editor.value);
-  } catch (e) {
-    setStatus(status, `JSON 语法错误：${e.message}`, "err");
-    showToast("JSON 格式有误，请检查", "err");
-    return;
-  }
   const unlock = lockBtn(btn);
   setStatus(status, "保存中…", "");
   try {
+    const raw = $("persona-editor").value.trim();
+    if (!raw) throw new Error("内容不能为空");
+    const data = JSON.parse(raw);
     await jsonFetch("/config/persona", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(data),
     });
     setStatus(status, "已保存（重启服务后生效）", "ok");
-    showToast("人设配置已保存", "ok");
   } catch (e) {
-    setStatus(status, `保存失败：${e.message}`, "err");
-    showToast("保存失败", "err");
+    const msg = e instanceof SyntaxError ? `JSON 格式错误：${e.message}` : e.message;
+    setStatus(status, `保存失败：${msg}`, "err");
   } finally {
     unlock();
   }
 }
 
+function formatPersona() {
+  const editor = $("persona-editor");
+  try {
+    const data = JSON.parse(editor.value);
+    editor.value = JSON.stringify(data, null, 2);
+    setStatus($("status-persona"), "已格式化", "ok");
+  } catch (e) {
+    setStatus($("status-persona"), `JSON 格式错误：${e.message}`, "err");
+  }
+}
+
 $("btn-reload-persona").addEventListener("click", loadPersona);
-$("btn-format-persona").addEventListener("click", formatPersona);
 $("btn-save-persona").addEventListener("click", savePersona);
+$("btn-format-persona").addEventListener("click", formatPersona);
 
 // ====================================================================
-// 直播配置面板（弹幕 / 音频 / ASR）
+// 配置卡片读写
 // ====================================================================
 
 function fillForm(form, data) {
-  Object.entries(data || {}).forEach(([k, v]) => {
+  Object.entries(data).forEach(([k, v]) => {
     const el = form.elements[k];
     if (!el) return;
-    el.value = v == null ? "" : String(v);
+    if (el.tagName === "SELECT") {
+      el.value = String(v);
+    } else if (el.type === "checkbox") {
+      el.checked = !!v;
+    } else {
+      el.value = v == null ? "" : String(v);
+    }
   });
 }
 
@@ -581,16 +548,14 @@ function readForm(form, fields) {
   const out = {};
   fields.forEach(({ name, type }) => {
     const el = form.elements[name];
-    if (!el) return;
+    if (!el) { out[name] = null; return; }
     const raw = el.value;
-    if (type === "number") {
-      if (raw === "") return; // 缺省由后端默认
+    if (type === "nullable-string") {
+      out[name] = raw ? raw : null;
+    } else if (type === "number") {
       const n = Number(raw);
-      if (!Number.isNaN(n)) out[name] = n;
-    } else if (type === "nullable-string") {
-      out[name] = raw === "" ? null : raw;
+      out[name] = Number.isFinite(n) ? n : null;
     } else {
-      if (raw === "") return;
       out[name] = raw;
     }
   });
@@ -603,12 +568,10 @@ async function reloadConfig(name) {
   try {
     if (name === "danmaku") {
       const data = await jsonFetch("/config/danmaku");
-      // admin_uids 后端是 number[]，前端展示成逗号分隔字符串
       const uids = Array.isArray(data.admin_uids) ? data.admin_uids.join(", ") : "";
       fillForm($("form-danmaku"), { ...data, admin_uids: uids });
     } else if (name === "live") {
       const data = await jsonFetch("/config/live");
-      // 加载音频设备列表填充 select
       const sel = $("sel-audio-output");
       if (sel && sel.options.length <= 1) {
         try {
@@ -621,16 +584,14 @@ async function reloadConfig(name) {
             if (d.is_default) opt.textContent += " ★";
             sel.appendChild(opt);
           });
-        } catch (_) { /* 设备加载失败不影响主流程 */ }
+        } catch (_) {}
       }
-      // 设置当前值
       if (sel && data.audio_output_device != null) {
         sel.value = String(data.audio_output_device);
       }
     } else if (name === "monologue") {
       const data = await jsonFetch("/config/monologue");
-      const form = $("form-monologue");
-      fillForm(form, {
+      fillForm($("form-monologue"), {
         enabled: data.enabled ? "true" : "false",
         idle_seconds: data.idle_seconds,
         jitter_seconds: data.jitter_seconds,
@@ -638,8 +599,7 @@ async function reloadConfig(name) {
       });
     } else if (name === "memory") {
       const data = await jsonFetch("/config/memory");
-      const form = $("form-memory");
-      fillForm(form, {
+      fillForm($("form-memory"), {
         enabled: data.enabled ? "true" : "false",
         history_turns: data.history_turns,
         recall_top_k: data.recall_top_k,
@@ -653,8 +613,7 @@ async function reloadConfig(name) {
       });
     } else if (name === "motion") {
       const data = await jsonFetch("/config/motion");
-      const form = $("form-motion");
-      fillForm(form, {
+      fillForm($("form-motion"), {
         api_base: data.api_base,
         api_key: data.api_key,
         model: data.model,
@@ -688,30 +647,22 @@ async function saveConfig(name, btn) {
       ]);
       payload.room_id = payload.room_id || 0;
       payload.sessdata = payload.sessdata || "";
-      // admin_uids：逗号/空格分隔的字符串 → int[]，过滤掉非数字
       const rawUids = form.elements.admin_uids ? form.elements.admin_uids.value : "";
       payload.admin_uids = rawUids
-        .split(/[,，\s]+/)
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .map((s) => Number(s))
-        .filter((n) => Number.isFinite(n) && n > 0);
+        .split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean)
+        .map((s) => Number(s)).filter((n) => Number.isFinite(n) && n > 0);
       url = "/config/danmaku";
     } else if (name === "live") {
-      const form = $("form-live-cfg");
-      payload = readForm(form, [
-        { name: "audio_output_device", type: "nullable-string" },
-      ]);
+      payload = readForm($("form-live-cfg"), [{ name: "audio_output_device", type: "nullable-string" }]);
       url = "/config/live";
     } else if (name === "monologue") {
       const form = $("form-monologue");
-      const enabledRaw = form.elements.enabled.value;
       payload = readForm(form, [
         { name: "idle_seconds", type: "number" },
         { name: "jitter_seconds", type: "number" },
         { name: "history_size", type: "number" },
       ]);
-      payload.enabled = enabledRaw === "true";
+      payload.enabled = form.elements.enabled.value === "true";
       url = "/config/monologue";
     } else if (name === "memory") {
       const form = $("form-memory");
@@ -729,8 +680,7 @@ async function saveConfig(name, btn) {
       payload.auto_pick_enabled = form.elements.auto_pick_enabled.value === "true";
       url = "/config/memory";
     } else if (name === "motion") {
-      const form = $("form-motion");
-      payload = readForm(form, [
+      payload = readForm($("form-motion"), [
         { name: "api_base", type: "string" },
         { name: "api_key", type: "string" },
         { name: "model", type: "string" },
@@ -743,17 +693,12 @@ async function saveConfig(name, btn) {
       let params = null;
       if (impl === "whisper") {
         params = readForm(form, [
-          { name: "model_size", type: "string" },
-          { name: "device", type: "string" },
-          { name: "compute_type", type: "string" },
-          { name: "language", type: "string" },
+          { name: "model_size", type: "string" }, { name: "device", type: "string" },
+          { name: "compute_type", type: "string" }, { name: "language", type: "string" },
           { name: "input_device", type: "nullable-string" },
-          { name: "vad_aggressiveness", type: "number" },
-          { name: "silence_ms", type: "number" },
-          { name: "min_speech_ms", type: "number" },
-          { name: "model_repo", type: "string" },
-          { name: "model_path", type: "nullable-string" },
-          { name: "cache_dir", type: "nullable-string" },
+          { name: "vad_aggressiveness", type: "number" }, { name: "silence_ms", type: "number" },
+          { name: "min_speech_ms", type: "number" }, { name: "model_repo", type: "string" },
+          { name: "model_path", type: "nullable-string" }, { name: "cache_dir", type: "nullable-string" },
         ]);
       }
       payload = { impl, params };
@@ -773,11 +718,9 @@ async function saveConfig(name, btn) {
 }
 
 function toggleWhisperParams() {
-  const impl = $("form-asr").elements.impl.value;
-  $("asr-whisper-params").hidden = impl !== "whisper";
+  $("asr-whisper-params").hidden = $("form-asr").elements.impl.value !== "whisper";
 }
 
-// 配置卡片按钮通用绑定：data-cfg=danmaku|live|asr, data-act=reload|save
 document.querySelectorAll("[data-cfg]").forEach((btn) => {
   btn.addEventListener("click", () => {
     const name = btn.dataset.cfg;
@@ -789,8 +732,6 @@ document.querySelectorAll("[data-cfg]").forEach((btn) => {
 
 $("form-asr").elements.impl.addEventListener("change", toggleWhisperParams);
 
-// 直播 tab 加载：状态 + 四个配置卡片一起拉。
-// 顶部"刷新"按钮和 tab 首次激活都走这里，避免出现"刷新只拉部分数据"的不一致行为。
 async function reloadLiveTab() {
   await loadLive(false);
   reloadConfig("danmaku");
@@ -806,11 +747,11 @@ TAB_LOADERS.live = reloadLiveTab;
 // ====================================================================
 
 const KIND_LABELS = { turn: "对话", manual: "手动", auto_pick: "自动" };
-// 已知合法 kind 白名单：决定是否把 kind 当成 CSS class 落到 DOM 上
-const KNOWN_KINDS = new Set(["turn", "manual", "auto_pick"]);
-
-// 当前列表的查询上下文：null=最近列表，字符串=搜索关键字
-// 编辑/删除/新增后据此决定刷新走 list_recent 还是 search
+const KIND_COLORS = {
+  turn: "bg-green-100 text-green-700",
+  manual: "bg-orange-100 text-orange-700",
+  auto_pick: "bg-blue-100 text-blue-700",
+};
 let _currentQuery = null;
 
 function formatTs(ts) {
@@ -824,7 +765,7 @@ function makeMemoryHintRow(text) {
   const tr = document.createElement("tr");
   const td = document.createElement("td");
   td.colSpan = 6;
-  td.className = "hint";
+  td.className = "text-center text-gray-400 italic py-10";
   td.textContent = text;
   tr.appendChild(td);
   return tr;
@@ -841,7 +782,6 @@ async function loadMemory() {
   showMemoryHint("加载中…");
   setStatus($("status-memory-mgmt"), "", "");
   try {
-    // 并行拉 L3 记忆列表 + L2 统计
     const [data, stats] = await Promise.all([
       jsonFetch("/memory/recent?limit=200"),
       jsonFetch("/memory/stats").catch(() => null),
@@ -861,12 +801,11 @@ function renderMemoryStats(stats, rows) {
   el.innerHTML = "";
   const addStat = (label, value) => {
     const item = document.createElement("span");
-    item.className = "stat-item";
-    item.innerHTML = `${label} <strong>${value}</strong>`;
+    item.className = "text-xs text-gray-600 bg-surface rounded-chip shadow-e1 px-3 py-1.5 font-medium";
+    item.innerHTML = `${label} <strong class="text-primary-600 font-semibold ml-1">${value}</strong>`;
     el.appendChild(item);
   };
 
-  // L2 统计（来自 /memory/stats）
   if (stats && stats.enabled !== undefined) {
     addStat("L2·turns", stats.l2_turns ?? 0);
     addStat("L2·facts", stats.l2_facts ?? 0);
@@ -877,7 +816,6 @@ function renderMemoryStats(stats, rows) {
     return;
   }
 
-  // 回退：旧版从 L3 列表统计
   const total = rows.length;
   const counts = {};
   rows.forEach((r) => { counts[r.kind] = (counts[r.kind] || 0) + 1; });
@@ -887,7 +825,6 @@ function renderMemoryStats(stats, rows) {
   });
 }
 
-// 刷新当前视图：搜索上下文下走搜索接口，否则走最近列表
 async function refreshMemoryView() {
   if (_currentQuery) return searchMemory(_currentQuery);
   return loadMemory();
@@ -898,57 +835,55 @@ function buildMemoryRow(r) {
   tr.dataset.id = r.id;
 
   const tdId = document.createElement("td");
-  tdId.className = "col-id";
+  tdId.className = "px-4 py-3 text-sm align-top text-gray-600 font-mono text-xs";
   tdId.textContent = r.id ?? "";
   tr.appendChild(tdId);
 
   const tdContent = document.createElement("td");
-  tdContent.className = "col-content";
+  tdContent.className = "px-4 py-3 text-sm align-top min-w-[200px] break-all";
   const memDiv = document.createElement("div");
-  memDiv.className = "mem-content";
+  memDiv.className = "max-h-20 overflow-y-auto leading-relaxed text-gray-800";
   memDiv.textContent = r.content || "";
   tdContent.appendChild(memDiv);
-  // 搜索模式下显示相似度分数
   if (r.score != null) {
     const badge = document.createElement("span");
-    badge.className = "score-badge";
+    badge.className = "text-xs px-1.5 py-0.5 rounded-chip bg-purple-100 text-purple-600 font-medium ml-1.5";
     badge.textContent = `${(r.score * 100).toFixed(1)}%`;
     tdContent.appendChild(badge);
   }
   tr.appendChild(tdContent);
 
   const tdKind = document.createElement("td");
-  tdKind.className = "col-kind";
+  tdKind.className = "px-4 py-3 text-sm align-top";
   const kindSpan = document.createElement("span");
-  kindSpan.classList.add("kind-tag");
-  if (KNOWN_KINDS.has(r.kind)) kindSpan.classList.add(r.kind);
+  kindSpan.className = `text-xs px-2 py-0.5 rounded-chip font-medium ${KIND_COLORS[r.kind] || "bg-gray-100 text-gray-600"}`;
   kindSpan.textContent = KIND_LABELS[r.kind] || r.kind || "";
   tdKind.appendChild(kindSpan);
   tr.appendChild(tdKind);
 
   const tdUser = document.createElement("td");
-  tdUser.className = "col-user";
+  tdUser.className = "px-4 py-3 text-sm align-top text-gray-500";
   tdUser.textContent = r.source_user || "";
   tr.appendChild(tdUser);
 
   const tdTs = document.createElement("td");
-  tdTs.className = "col-ts";
+  tdTs.className = "px-4 py-3 text-sm align-top whitespace-nowrap text-gray-500 text-xs";
   tdTs.textContent = formatTs(r.ts);
   tr.appendChild(tdTs);
 
   const tdActions = document.createElement("td");
-  tdActions.className = "col-actions";
-  const editBtn = document.createElement("button");
-  editBtn.className = "btn-sm edit-btn";
-  editBtn.textContent = "编辑";
+  tdActions.className = "px-4 py-3 text-sm align-top";
+  const makeBtn = (text, colorCls) => {
+    const b = document.createElement("button");
+    b.className = `border-none px-2.5 py-1 rounded-chip text-xs cursor-pointer font-medium mr-1 transition ${colorCls}`;
+    b.textContent = text;
+    return b;
+  };
+  const editBtn = makeBtn("编辑", "bg-blue-50 text-blue-600 hover:bg-blue-100");
   editBtn.addEventListener("click", () => openEditModal(r.id, r.content || ""));
-  const delBtn = document.createElement("button");
-  delBtn.className = "btn-sm del-btn";
-  delBtn.textContent = "删除";
+  const delBtn = makeBtn("删除", "bg-red-50 text-red-600 hover:bg-red-100");
   delBtn.addEventListener("click", () => {
-    if (confirm(`确定删除记忆 #${r.id}？此操作不可恢复。`)) {
-      deleteMemory(r.id);
-    }
+    if (confirm(`确定删除记忆 #${r.id}？此操作不可恢复。`)) deleteMemory(r.id);
   });
   tdActions.appendChild(editBtn);
   tdActions.appendChild(delBtn);
@@ -986,9 +921,6 @@ async function searchMemory(forcedQuery) {
   }
 }
 
-// ---- 编辑/新增弹窗 ----
-// _editingId === null 表示新增；否则为目标记忆的 id
-
 let _editingId = null;
 
 function openEditModal(id, content) {
@@ -996,7 +928,7 @@ function openEditModal(id, content) {
   const title = $("modal-title");
   if (title) title.textContent = "编辑记忆";
   $("modal-editor").value = content || "";
-  $("modal-overlay").hidden = false;
+  $("modal-overlay").classList.remove("hidden");
   setStatus($("status-modal"), "", "");
   setTimeout(() => $("modal-editor").focus(), 0);
 }
@@ -1006,13 +938,13 @@ function openAddModal() {
   const title = $("modal-title");
   if (title) title.textContent = "新增记忆";
   $("modal-editor").value = "";
-  $("modal-overlay").hidden = false;
+  $("modal-overlay").classList.remove("hidden");
   setStatus($("status-modal"), "", "");
   setTimeout(() => $("modal-editor").focus(), 0);
 }
 
 function closeEditModal() {
-  $("modal-overlay").hidden = true;
+  $("modal-overlay").classList.add("hidden");
   _editingId = null;
 }
 
@@ -1066,27 +998,19 @@ async function deleteMemory(id) {
 $("btn-reload-memory").addEventListener("click", refreshMemoryView);
 $("btn-add-memory").addEventListener("click", openAddModal);
 $("btn-search-memory").addEventListener("click", () => searchMemory());
-$("memory-search-input").addEventListener("keydown", (e) => {
-  if (e.key === "Enter") searchMemory();
-});
+$("memory-search-input").addEventListener("keydown", (e) => { if (e.key === "Enter") searchMemory(); });
 $("btn-modal-cancel").addEventListener("click", closeEditModal);
 $("btn-modal-save").addEventListener("click", saveMemoryEdit);
-// 点击遮罩关闭
 $("modal-overlay").addEventListener("click", (e) => {
   if (e.target === $("modal-overlay")) closeEditModal();
 });
 
-// 清空全部记忆
 $("btn-clear-memory").addEventListener("click", async () => {
   if (!confirm("确定清空全部记忆？此操作不可恢复。")) return;
   const btn = $("btn-clear-memory");
   const unlock = lockBtn(btn);
   try {
-    const res = await jsonFetch("/memory/clear", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({}),
-    });
+    const res = await jsonFetch("/memory/clear", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) });
     showToast(`已清空 ${res.deleted || 0} 条记忆`, "ok");
     refreshMemoryView();
   } catch (e) {
@@ -1109,7 +1033,6 @@ async function l2Action(endpoint, label, confirmText) {
     const errs = (res && res.errors) || [];
     if (errs.length) parts.push(`错误: ${errs.join(", ")}`);
     showToast(`${label}完成：${parts.join("，")}`, errs.length ? "warn" : "ok");
-    // 延迟刷新统计和列表
     setTimeout(refreshMemoryView, 500);
   } catch (e) {
     showToast(`${label}失败：${e.message}`, "err");
@@ -1133,15 +1056,15 @@ $("btn-mem-compress").addEventListener("click", () => l2Action("/memory/compress
 $("btn-mem-promote").addEventListener("click", () => l2Action("/memory/promote", "晋升"));
 $("btn-mem-rebuild").addEventListener("click", () => l2Action("/memory/rebuild-index", "重建索引", "确定从 L2 facts 重建 L3 向量索引？将先清空现有向量库再全量重嵌。"));
 $("btn-mem-archive").addEventListener("click", () => l2Action("/memory/archive?before_days=30", "归档"));
-// Escape 关闭，Ctrl/Cmd+Enter 提交
+
 document.addEventListener("keydown", (e) => {
-  if ($("modal-overlay").hidden) return;
+  if ($("modal-overlay").classList.contains("hidden")) return;
   if (e.key === "Escape") closeEditModal();
   else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") saveMemoryEdit();
 });
 
 // ====================================================================
-// 热重载配置
+// 热重载
 // ====================================================================
 
 $("btn-reload-config").addEventListener("click", async () => {
@@ -1152,7 +1075,6 @@ $("btn-reload-config").addEventListener("click", async () => {
     const res = await jsonFetch("/config/reload", { method: "POST" }, 60000);
     const plugins = (res.plugins || []).length;
     showToast(`重载成功：${plugins} 个插件已就绪`, "ok");
-    // 刷新当前 tab 数据
     tabLoaded.clear();
     activateTab(currentTab() || "live");
   } catch (e) {
@@ -1163,8 +1085,7 @@ $("btn-reload-config").addEventListener("click", async () => {
 });
 
 // ====================================================================
-// 启动：仅加载默认 tab（live）
+// 启动
 // ====================================================================
 
 activateTab(currentTab() || "live");
-
