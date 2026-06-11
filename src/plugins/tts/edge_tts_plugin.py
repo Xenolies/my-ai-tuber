@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import edge_tts
@@ -53,7 +54,12 @@ class EdgeTTS(BaseTTS):
         async for chunk in communicate.stream():
             if chunk["type"] == "audio":
                 chunks.append(chunk["data"])
-        return b"".join(chunks)
+        audio = b"".join(chunks)
+        if not audio:
+            raise RuntimeError(
+                f"No audio received from EdgeTTS (text_len={len(text)}, voice={voice})"
+            )
+        return audio
 
     def _run_in_loop(self, text: str, voice: str, rate: str, volume: str) -> bytes:
         # 复用 loop：max_workers=1 保证只有本线程访问，无需锁
@@ -63,12 +69,25 @@ class EdgeTTS(BaseTTS):
 
     def synthesize(self, text: str, **kwargs) -> bytes:
         voice = kwargs.get("voice", self.voice)
-        logger.debug("EdgeTTS 合成: voice=%s text=%.50s...", voice, text)
-        voice = kwargs.get("voice", self.voice)
         rate = kwargs.get("rate", self.rate)
         volume = kwargs.get("volume", self.volume)
-        future = self._executor.submit(self._run_in_loop, text, voice, rate, volume)
-        return future.result()
+        logger.debug("EdgeTTS 合成: voice=%s text=%.50s...", voice, text)
+
+        max_retries = 2
+        last_err: Exception | None = None
+        for attempt in range(max_retries):
+            try:
+                future = self._executor.submit(self._run_in_loop, text, voice, rate, volume)
+                return future.result()
+            except Exception as e:
+                last_err = e
+                if attempt < max_retries - 1:
+                    logger.debug(
+                        "EdgeTTS 第 %d/%d 次失败，1s 后重试: %s",
+                        attempt + 1, max_retries, e,
+                    )
+                    time.sleep(1.0)
+        raise last_err  # type: ignore[misc]
 
     def on_unregister(self) -> None:
         logger.info("EdgeTTS 线程池关闭")

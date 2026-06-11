@@ -252,8 +252,8 @@ class MonologueRunner:
         # 通知 LiveSession 更新状态（history / last_reply）
         self._on_complete(raw, clean_text, marks)
 
-        # VTS 动作与 TTS 等待并行
-        motion_fut = motion_executor.submit(
+        # VTS 动作：fire-and-forget（不阻塞独白音频播放）
+        motion_executor.submit(
             self._trigger_vts,
             text=clean_text,
             context=f"自言自语\n回复: {clean_text}",
@@ -268,11 +268,6 @@ class MonologueRunner:
                     audio_chunks.append(audio)
             except Exception as e:
                 logger.warning("[live] mono TTS future 失败: %s", e)
-
-        try:
-            motion_fut.result()
-        except Exception as e:
-            logger.warning("[live] mono VTS future 失败: %s", e)
 
         tts_executor.shutdown(wait=False)
         motion_executor.shutdown(wait=False)

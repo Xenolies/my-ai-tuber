@@ -190,6 +190,10 @@
             <label>超时（秒）
               <input name="timeout" type="number" min="1" step="1" placeholder="10" />
             </label>
+            <label>动作刷新间隔（秒）
+              <input name="motion_refresh_seconds" type="number" min="0.5" step="0.5" placeholder="3.0" />
+              <span class="hint">连续输入时，距上次动作不足此值则跳过，避免动作抖动</span>
+            </label>
           </form>
           <p class="status" id="status-motion"></p>
         </div>

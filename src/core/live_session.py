@@ -76,6 +76,7 @@ class LiveSession:
         system_prompt: str = "",
         motion_config: dict | None = None,
         audio_output_device: str | int | None = None,
+        motion_refresh_seconds: float = 3.0,
         monologue_enabled: bool = False,
         monologue_idle_seconds: float = 30.0,
         monologue_jitter_seconds: float = 10.0,
@@ -107,6 +108,10 @@ class LiveSession:
             vtube_config_path=vtube_cfg_path,
         )
         self._system_prompt = system_prompt
+
+        # 动作刷新节流：连续输入时跳过过频的动作生成
+        self._motion_refresh_seconds = float(motion_refresh_seconds)
+        self._last_motion_ts = 0.0
 
         # 输入排队：弹幕高峰时不丢消息（除非超过 maxsize）。
         self._queue: PriorityQueue = PriorityQueue(maxsize=200)
@@ -483,14 +488,22 @@ class LiveSession:
             "emotions": marks,
         }
 
-        # 4) VTS 动作 与 TTS 等待 并行
-        logger.info("[live] VTS 动作触发 (与 TTS 等待并行)")
-        motion_fut = motion_executor.submit(
-            self._trigger_vts_motion,
-            text=clean_text,
-            context=f"用户: {prompt}\n回复: {clean_text}",
-            marks=marks,
-        )
+        # 4) VTS 动作：fire-and-forget（不再阻塞音频播放）
+        now = time.monotonic()
+        if now - self._last_motion_ts >= self._motion_refresh_seconds:
+            self._last_motion_ts = now
+            logger.info("[live] VTS 动作触发 (fire-and-forget)")
+            motion_executor.submit(
+                self._trigger_vts_motion,
+                text=clean_text,
+                context=f"用户: {prompt}\n回复: {clean_text}",
+                marks=marks,
+            )
+        else:
+            logger.debug(
+                "[live] 动作跳过（距上次 %.1fs < %.1fs）",
+                now - self._last_motion_ts, self._motion_refresh_seconds,
+            )
 
         audio_chunks: list[bytes] = []
         for fut in tts_futures:
@@ -500,11 +513,6 @@ class LiveSession:
                     audio_chunks.append(audio)
             except Exception as e:
                 logger.warning("[live] TTS future 失败: %s", e)
-
-        try:
-            motion_fut.result()
-        except Exception as e:
-            logger.warning("[live] VTS motion future 失败: %s", e)
 
         tts_executor.shutdown(wait=False)
         motion_executor.shutdown(wait=False)

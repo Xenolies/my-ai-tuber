@@ -123,6 +123,7 @@ class MotionConfigModel(BaseModel):
     api_key: str = ""
     model: str = "deepseek-v4-pro"
     timeout: float = Field(default=10.0, ge=1.0)
+    motion_refresh_seconds: float = Field(default=3.0, ge=0.5)
 
 
 class WhisperParams(BaseModel):

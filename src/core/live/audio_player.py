@@ -61,9 +61,18 @@ class AudioPlayer:
                 source="live",
                 target=tts_name,
             ))
-            return out.payload or None
+            audio = out.payload or None
+            if audio is None:
+                logger.warning(
+                    "TTS 返回空音频 text_len=%d text=%.40s... tts=%s",
+                    len(text), text, tts_name,
+                )
+            return audio
         except Exception as e:
-            logger.warning("TTS 合成失败: %s", e)
+            logger.warning(
+                "TTS 合成异常 text_len=%d text=%.40s... tts=%s err=%s",
+                len(text), text, tts_name, e,
+            )
             return None
 
     # ---- 音频播放 ----
