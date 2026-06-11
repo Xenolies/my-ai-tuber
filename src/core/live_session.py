@@ -34,7 +34,7 @@ from typing import Any, Literal
 
 from .live.admin_commands import AdminCommandHandler
 from .live.audio_player import AudioPlayer
-from .live.memory_bridge import MemoryBridge, is_explicit_memory_cmd
+from .live.memory_manager import MemoryManager, is_explicit_memory_cmd
 from .live.monologue import MonologueRunner
 from .live.sentence_utils import pop_complete_sentences
 from .message import Message
@@ -88,6 +88,9 @@ class LiveSession:
         memory_max_chars: int = 600,
         memory_refresh_on_turn: bool = True,
         memory_auto_pick_enabled: bool = False,
+        memory_data_dir: str = "data/memory",
+        memory_compress_after_turns: int = 20,
+        memory_promotion_min_age_days: float = 1.0,
     ) -> None:
         self._pm = pm
 
@@ -131,17 +134,20 @@ class LiveSession:
         # 音频播放
         self._audio = AudioPlayer(pm, audio_output_device)
 
-        # 长期记忆桥接
-        self._memory: MemoryBridge | None = None
+        # 长期记忆（L1→L2→L3 三层）
+        self._memory: MemoryManager | None = None
         if memory_enabled:
-            self._memory = MemoryBridge(
+            self._memory = MemoryManager(
                 pm,
                 enabled=True,
+                data_dir=memory_data_dir,
                 top_k=memory_top_k,
                 threshold=memory_threshold,
                 max_chars=memory_max_chars,
                 refresh_on_turn=memory_refresh_on_turn,
                 auto_pick_enabled=memory_auto_pick_enabled,
+                compress_after_turns=memory_compress_after_turns,
+                promotion_min_age_days=memory_promotion_min_age_days,
             )
 
         # 自言自语（独立生命周期）
@@ -527,15 +533,15 @@ class LiveSession:
 
         # 6) 长期记忆：写入（后台线程）
         if self._memory is not None:
-            self._memory.emit_store_turn(item, prompt, clean_text)
+            self._memory.record_turn(item, prompt, clean_text)
             if is_explicit_memory_cmd(prompt):
-                self._memory.emit_store_manual(
+                self._memory.record_manual(
                     content=f"用户要求记住: {prompt}\n回复: {clean_text}",
                     user=item.get("user") or "",
                 )
                 logger.info("[live] 检测到显式记忆指令，已写入 manual 记录")
             if self._memory.auto_pick_enabled:
-                self._memory.emit_auto_pick(prompt, clean_text)
+                self._memory.record_auto_pick(prompt, clean_text)
 
         elapsed = time.perf_counter() - t0
         logger.info(

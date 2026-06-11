@@ -57,6 +57,33 @@ Plugin:
 #      dtype: float16
 #      attn_implementation: flash_attention_2
 #      language: Auto
+#    class: src.plugins.tts.gpt_sovits_plugin.GPTSovitsTTS
+#    params:
+#      # ---- 路径配置（必填） ----
+#      gpt_sovits_root: "../GPT-SoVITS"         # GPT-SoVITS 仓库克隆路径（相对铃可项目或绝对路径）
+#      tts_config: "GPT_SoVITS/configs/tts_infer.yaml"  # 相对于 gpt_sovits_root
+#      ref_audio_path: "voices/reference.wav"   # 参考音频路径（GPT-SoVITS 可访问）
+#      prompt_text: "你好，我是你的虚拟主播助手。"  # 参考音频对应文本
+#
+#      # ---- 模型覆盖（可选，留空则使用 tts_infer.yaml 的配置） ----
+#      # gpt_weights: "GPT_SoVITS/pretrained_models/s1bert25hz-5kh-longer-epoch=12-step=369668.ckpt"
+#      # sovits_weights: "GPT_SoVITS/pretrained_models/gsv-v2final-pretrained/s2G2333k.pth"
+#
+#      # ---- 推理参数 ----
+#      port: 9880                                # 子进程监听端口
+#      device: "cuda"                            # cuda / cpu
+#      is_half: true                             # 半精度加速
+#      prompt_lang: "zh"                         # 参考音频语种（zh/en/ja/ko/yue）
+#      text_lang: "zh"                           # 默认合成语种（zh/en/auto）
+#      top_k: 15
+#      top_p: 1.0
+#      temperature: 1.0
+#      speed_factor: 1.0
+#      sample_steps: 32                          # V3/V4 模型采样步数
+#
+#      # ---- 高级 ----
+#      # python_exec: ""                          # 留空用当前解释器
+#      # startup_timeout: 120                     # 等待模型加载超时（秒）
   filter:
     class: src.plugins.filter.emotion_filter.EmotionFilter
   monologue:
@@ -167,6 +194,10 @@ Memory:
   recall_max_chars: 600       # 拼入 system 的最大字符
   recall_refresh_on_turn: true
   auto_pick_enabled: false    # 写入策略 3（LLM 后处理判断）：成本高，默认关
+  # ---- L2 JSONL 中期层配置 ----
+  data_dir: "data/memory"                   # JSONL 存储目录（相对仓库根）
+  l2_compress_after_turns: 20               # 积攒 N 条 turn 后触发后台压缩
+  l2_promotion_min_age_days: 1.0            # L2→L3 晋升的最小年龄（天）
 
 Motion:
   # MotionGenerator 独立 LLM 配置（不经过 PluginManager 的 LLM 插件）

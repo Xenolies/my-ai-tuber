@@ -9,6 +9,12 @@
       <sourceFolder url="file://$MODULE_DIR$/models/GPT-SoVITS-v2pro-20250604/tools/asr" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/models/GPT-SoVITS-v2pro-20250604/tools/uvr5" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/models/tts/GPT-SoVITS-v2pro-20250604" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/models/tts/GPT-SoVITS-v2pro-20250604/GPT_SoVITS" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/models/tts/GPT-SoVITS-v2pro-20250604/GPT_SoVITS/BigVGAN" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/models/tts/GPT-SoVITS-v2pro-20250604/tools" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/models/tts/GPT-SoVITS-v2pro-20250604/tools/asr" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/models/tts/GPT-SoVITS-v2pro-20250604/tools/uvr5" isTestSource="false" />
       <excludeFolder url="file://$MODULE_DIR$/Live2d/MO.v1.3.3" />
       <excludeFolder url="file://$MODULE_DIR$/models/asr/._____temp" />
       <excludeFolder url="file://$MODULE_DIR$/models/llm/._____temp" />

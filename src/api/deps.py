@@ -183,6 +183,9 @@ def init_plugin_manager() -> None:
         memory_max_chars=int(mem_cfg.get("recall_max_chars", 600)),
         memory_refresh_on_turn=bool(mem_cfg.get("recall_refresh_on_turn", True)),
         memory_auto_pick_enabled=bool(mem_cfg.get("auto_pick_enabled", False)),
+        memory_data_dir=str(mem_cfg.get("data_dir", "data/memory")),
+        memory_compress_after_turns=int(mem_cfg.get("l2_compress_after_turns", 20)),
+        memory_promotion_min_age_days=float(mem_cfg.get("l2_promotion_min_age_days", 1.0)),
     )
 
     # 自言自语：与输入源解耦，按配置独立启动
@@ -207,8 +210,8 @@ def get_live() -> LiveSession:
 
 
 def shutdown() -> None:
-    """lifespan 退出时调用：停掉正在跑的直播 + 自言自语。"""
-    global _live
+    """lifespan 退出时调用：停掉直播 + 卸载插件 + 关闭 GPT-SoVITS 等后台子进程。"""
+    global _pm, _live
     logger.info("正在关闭服务...")
     if _live is not None:
         try:
@@ -219,6 +222,15 @@ def shutdown() -> None:
             _live.stop()
         except Exception as e:
             logger.warning("停止 LiveSession 异常: %s", e)
+
+    # 卸载所有插件，触发 on_unregister（关闭 HTTP 连接、终止子进程等）
+    if _pm is not None:
+        for name in list(_pm._plugins.keys()):
+            try:
+                _pm.unregister(name)
+            except Exception as e:
+                logger.warning("卸载插件 %s 异常: %s", name, e)
+
     logger.info("服务关闭完成")
 
 
@@ -287,6 +299,9 @@ def reload() -> dict:
         memory_max_chars=int(mem_cfg.get("recall_max_chars", 600)),
         memory_refresh_on_turn=bool(mem_cfg.get("recall_refresh_on_turn", True)),
         memory_auto_pick_enabled=bool(mem_cfg.get("auto_pick_enabled", False)),
+        memory_data_dir=str(mem_cfg.get("data_dir", "data/memory")),
+        memory_compress_after_turns=int(mem_cfg.get("l2_compress_after_turns", 20)),
+        memory_promotion_min_age_days=float(mem_cfg.get("l2_promotion_min_age_days", 1.0)),
     )
 
     # 4) 自言自语自动拉起

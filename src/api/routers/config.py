@@ -104,6 +104,9 @@ class MemoryConfigModel(BaseModel):
     - recall_*：召回参数（top_k / threshold / 最大拼入字符）
     - recall_refresh_on_turn：每轮对话末尾是否异步刷新召回缓存
     - auto_pick_enabled：写入策略 3（LLM 后处理判断），开销大默认关
+    - data_dir：L2 JSONL 存储目录（相对仓库根）
+    - l2_compress_after_turns：积攒 N 条 turn 后触发后台压缩
+    - l2_promotion_min_age_days：L2→L3 晋升的最小年龄（天）
     """
     enabled: bool = False
     history_turns: int = Field(default=6, ge=0)
@@ -112,6 +115,9 @@ class MemoryConfigModel(BaseModel):
     recall_max_chars: int = Field(default=600, ge=0)
     recall_refresh_on_turn: bool = True
     auto_pick_enabled: bool = False
+    data_dir: str = "data/memory"
+    l2_compress_after_turns: int = Field(default=20, ge=5)
+    l2_promotion_min_age_days: float = Field(default=1.0, ge=0.0)
 
 
 class MotionConfigModel(BaseModel):

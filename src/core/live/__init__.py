@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from .admin_commands import AdminCommandHandler
 from .audio_player import AudioPlayer
-from .memory_bridge import MemoryBridge, is_explicit_memory_cmd
+from .memory_manager import MemoryManager, is_explicit_memory_cmd
 from .monologue import MonologueRunner
 from .sentence_utils import split_sentences_aggressive, pop_complete_sentences
 
@@ -15,7 +15,7 @@ __all__ = [
     "split_sentences_aggressive",
     "pop_complete_sentences",
     "AudioPlayer",
-    "MemoryBridge",
+    "MemoryManager",
     "is_explicit_memory_cmd",
     "MonologueRunner",
     "AdminCommandHandler",
