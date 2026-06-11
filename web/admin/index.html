@@ -4,224 +4,199 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>铃可 · 管理后台</title>
-  <!-- Material Symbols -->
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" />
-  <!-- Tailwind CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
       theme: {
         extend: {
-          fontFamily: { sans: ['"Noto Sans SC"', '"PingFang SC"', '"Microsoft YaHei"', 'sans-serif'] },
+          fontFamily: { sans: ['"Noto Sans SC"','"PingFang SC"','"Microsoft YaHei"','system-ui','sans-serif'] },
           colors: {
-            primary: {
+            brand: {
               50: '#fdf2f8', 100: '#fce7f3', 200: '#fbcfe8', 300: '#f9a8d4',
-              400: '#f472b6', 500: '#ec4899', 600: '#c44d8b', 700: '#ad3f78',
-              800: '#9d366a', 900: '#7c2852',
-            },
-            surface: {
-              DEFAULT: '#ffffff',
-              50: '#fafafa', 100: '#f5f5f5', 200: '#eeeeee',
-              dark: '#1e1e1e',
-            },
-          },
-          boxShadow: {
-            'e1': '0 1px 2px 0 rgba(0,0,0,.05), 0 1px 3px 0 rgba(0,0,0,.04)',
-            'e2': '0 2px 4px -1px rgba(0,0,0,.06), 0 4px 6px -1px rgba(0,0,0,.04)',
-            'e3': '0 4px 6px -2px rgba(0,0,0,.08), 0 10px 15px -3px rgba(0,0,0,.05)',
-          },
-          borderRadius: { 'card': '1rem', 'btn': '0.625rem', 'chip': '0.5rem' },
+              400: '#f472b6', 500: '#ec4899', 600: '#db2777', 700: '#be185d',
+              800: '#9d174d', 900: '#831843',
+            }
+          }
         }
       }
     }
   </script>
-  <style>
-    @keyframes toast-in  { from { opacity:0; transform:translateY(12px) scale(.96); } to { opacity:1; transform:translateY(0) scale(1); } }
-    @keyframes toast-out { from { opacity:1; transform:translateY(0); } to { opacity:0; transform:translateY(-6px); } }
-    .toast-enter { animation: toast-in .2s cubic-bezier(0,0,.2,1); }
-    .toast-leave { animation: toast-out .15s ease-in forwards; }
-    .panel { transition: opacity .15s ease; }
-    /* Material ripple-like hover */
-    .md-hover { transition: background .2s ease, box-shadow .2s ease, transform .15s ease; }
-    .md-hover:active { transform: scale(.98); }
-    /* Scrollbar */
-    ::-webkit-scrollbar { width: 5px; height: 5px; }
-    ::-webkit-scrollbar-track { background: transparent; }
-    ::-webkit-scrollbar-thumb { background: #d1d5db; border-radius: 999px; }
-    ::-webkit-scrollbar-thumb:hover { background: #9ca3af; }
-  </style>
 </head>
-<body class="bg-surface-100 text-gray-800 min-h-screen font-sans antialiased">
+<body class="bg-zinc-50 text-zinc-800 font-sans antialiased min-h-screen">
 
-  <!-- Toast -->
+  <!-- Toast Container -->
   <div id="toast-container" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-2 pointer-events-none"></div>
 
-  <!-- ========== Top App Bar ========== -->
-  <header class="sticky top-0 z-40 bg-surface shadow-e1">
-    <div class="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
-      <div class="flex items-center gap-3">
-        <span class="material-symbols-outlined text-primary-600 text-2xl">psychology</span>
-        <h1 class="text-lg font-medium text-gray-900 tracking-tight">铃可 · 管理后台</h1>
+  <!-- ====== Header ====== -->
+  <header class="sticky top-0 z-40 bg-white/80 backdrop-blur-md border-b border-zinc-200">
+    <div class="max-w-7xl mx-auto px-6 h-14 flex items-center justify-between">
+      <div class="flex items-center gap-2.5">
+        <span class="material-symbols-outlined text-brand-600 text-2xl">psychology</span>
+        <h1 class="text-base font-semibold text-zinc-900 tracking-tight">铃可 · 管理后台</h1>
       </div>
-      <div class="flex items-center gap-3">
-        <button id="btn-reload-config"
-          class="md-hover h-10 px-4 text-sm font-medium text-primary-600 bg-primary-50 rounded-btn hover:bg-primary-100 transition disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
-          title="热重载：重读配置文件并重建插件，无需重启服务">
-          <span class="material-symbols-outlined text-lg">cached</span>重载配置
-        </button>
-      </div>
+      <button id="btn-reload-config"
+        class="inline-flex items-center gap-1.5 h-9 px-4 text-sm font-medium text-brand-600 bg-brand-50 rounded-lg hover:bg-brand-100 transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
+        <span class="material-symbols-outlined text-base">cached</span>重载配置
+      </button>
     </div>
   </header>
 
-  <!-- ========== Tab Bar ========== -->
-  <nav class="sticky top-16 z-30 bg-surface border-b border-gray-100">
-    <div class="max-w-6xl mx-auto px-6 flex gap-0 overflow-x-auto">
-      <button class="tab active flex items-center gap-1.5 px-5 py-3.5 text-sm font-medium border-b-[3px] border-primary-600 text-primary-600 whitespace-nowrap transition" data-tab="live">
+  <!-- ====== Tab Bar ====== -->
+  <nav class="sticky top-14 z-30 bg-white border-b border-zinc-200">
+    <div class="max-w-7xl mx-auto px-6 flex gap-0 overflow-x-auto scrollbar-hide">
+      <button class="tab active flex items-center gap-1.5 px-5 py-3 text-sm font-medium border-b-[3px] border-brand-600 text-brand-600 whitespace-nowrap transition-colors" data-tab="live">
         <span class="material-symbols-outlined text-lg">live_tv</span>直播
       </button>
-      <button class="tab        flex items-center gap-1.5 px-5 py-3.5 text-sm font-medium border-b-[3px] border-transparent text-gray-500 hover:text-gray-700 whitespace-nowrap transition" data-tab="plugins">
+      <button class="tab flex items-center gap-1.5 px-5 py-3 text-sm font-medium border-b-[3px] border-transparent text-zinc-500 hover:text-zinc-700 whitespace-nowrap transition-colors" data-tab="plugins">
         <span class="material-symbols-outlined text-lg">extension</span>插件
       </button>
-      <button class="tab        flex items-center gap-1.5 px-5 py-3.5 text-sm font-medium border-b-[3px] border-transparent text-gray-500 hover:text-gray-700 whitespace-nowrap transition" data-tab="llm">
+      <button class="tab flex items-center gap-1.5 px-5 py-3 text-sm font-medium border-b-[3px] border-transparent text-zinc-500 hover:text-zinc-700 whitespace-nowrap transition-colors" data-tab="llm">
         <span class="material-symbols-outlined text-lg">smart_toy</span>LLM 配置
       </button>
-      <button class="tab        flex items-center gap-1.5 px-5 py-3.5 text-sm font-medium border-b-[3px] border-transparent text-gray-500 hover:text-gray-700 whitespace-nowrap transition" data-tab="persona">
+      <button class="tab flex items-center gap-1.5 px-5 py-3 text-sm font-medium border-b-[3px] border-transparent text-zinc-500 hover:text-zinc-700 whitespace-nowrap transition-colors" data-tab="persona">
         <span class="material-symbols-outlined text-lg">face</span>人设配置
       </button>
-      <button class="tab        flex items-center gap-1.5 px-5 py-3.5 text-sm font-medium border-b-[3px] border-transparent text-gray-500 hover:text-gray-700 whitespace-nowrap transition" data-tab="memory">
+      <button class="tab flex items-center gap-1.5 px-5 py-3 text-sm font-medium border-b-[3px] border-transparent text-zinc-500 hover:text-zinc-700 whitespace-nowrap transition-colors" data-tab="memory">
         <span class="material-symbols-outlined text-lg">memory</span>记忆管理
       </button>
     </div>
   </nav>
 
-  <!-- ========== Main ========== -->
-  <main class="max-w-6xl mx-auto px-6 py-8">
+  <!-- ====== Main ====== -->
+  <main class="max-w-7xl mx-auto px-6 py-6">
 
-    <!-- ======================== 直播 ======================== -->
-    <section id="panel-live" class="panel block space-y-6">
+    <!-- ============================== 直播面板 ============================== -->
+    <section id="panel-live" class="panel space-y-5">
 
       <!-- 控制栏 -->
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <h2 class="text-xl font-medium text-gray-900">直播控制</h2>
+        <h2 class="text-lg font-semibold text-zinc-900">直播控制</h2>
         <div class="flex gap-2">
-          <button id="btn-reload-live" class="md-hover h-10 px-4 text-sm font-medium text-gray-600 bg-surface-100 rounded-btn hover:bg-gray-200 transition disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5">
-            <span class="material-symbols-outlined text-lg">refresh</span>刷新
+          <button id="btn-reload-live" class="inline-flex items-center gap-1.5 h-9 px-4 text-sm font-medium text-zinc-600 bg-zinc-100 rounded-lg hover:bg-zinc-200 transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
+            <span class="material-symbols-outlined text-base">refresh</span>刷新
           </button>
-          <button id="btn-start-live" class="md-hover h-10 px-5 text-sm font-medium text-white bg-primary-600 rounded-btn shadow-e1 hover:bg-primary-700 hover:shadow-e2 transition disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5">
-            <span class="material-symbols-outlined text-lg">play_arrow</span>启动
+          <button id="btn-start-live" class="inline-flex items-center gap-1.5 h-9 px-5 text-sm font-medium text-white bg-brand-600 rounded-lg hover:bg-brand-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
+            <span class="material-symbols-outlined text-base">play_arrow</span>启动
           </button>
-          <button id="btn-stop-live" class="md-hover h-10 px-5 text-sm font-medium text-gray-700 bg-surface-100 rounded-btn hover:bg-gray-200 transition disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5">
-            <span class="material-symbols-outlined text-lg">stop</span>停止
+          <button id="btn-stop-live" class="inline-flex items-center gap-1.5 h-9 px-5 text-sm font-medium text-zinc-700 bg-zinc-100 rounded-lg hover:bg-zinc-200 transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
+            <span class="material-symbols-outlined text-base">stop</span>停止
           </button>
         </div>
       </div>
 
       <!-- 输入源 -->
-      <div class="bg-surface rounded-card shadow-e1 p-5">
-        <label class="flex flex-col gap-2 text-sm font-medium text-gray-700">
+      <div class="bg-white border border-zinc-200 rounded-xl p-4">
+        <label class="flex flex-col gap-1.5 text-sm font-medium text-zinc-700">
           输入源
-          <select id="live-source" class="h-11 px-4 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition">
+          <select id="live-source" class="h-10 px-3.5 border border-zinc-200 rounded-lg text-sm bg-zinc-50 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition">
             <option value="">自动（ASR 可用则优先，否则弹幕）</option>
             <option value="asr">ASR（语音输入）</option>
             <option value="danmaku">弹幕</option>
           </select>
         </label>
       </div>
-      <p id="status-live" class="mt-3 text-sm min-h-[20px]"></p>
+      <p id="status-live" class="text-sm min-h-[20px]"></p>
 
       <!-- 监控指标 -->
       <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-        <div class="bg-surface rounded-card shadow-e1 p-4 flex flex-col gap-1">
-          <span class="text-xs font-medium text-gray-400 uppercase tracking-wide">运行状态</span>
+        <div class="metric-card bg-white border border-zinc-200 rounded-xl p-4 flex flex-col gap-1">
+          <span class="text-xs font-medium text-zinc-400 uppercase tracking-wide">运行状态</span>
           <span id="metric-running" class="text-base font-semibold tracking-tight">——</span>
         </div>
-        <div class="bg-surface rounded-card shadow-e1 p-4 flex flex-col gap-1">
-          <span class="text-xs font-medium text-gray-400 uppercase tracking-wide">输入源</span>
+        <div class="metric-card bg-white border border-zinc-200 rounded-xl p-4 flex flex-col gap-1">
+          <span class="text-xs font-medium text-zinc-400 uppercase tracking-wide">输入源</span>
           <span id="metric-source" class="text-base font-semibold tracking-tight">——</span>
         </div>
-        <div class="bg-surface rounded-card shadow-e1 p-4 flex flex-col gap-1">
-          <span class="text-xs font-medium text-gray-400 uppercase tracking-wide">当前情绪</span>
+        <div class="metric-card bg-white border border-zinc-200 rounded-xl p-4 flex flex-col gap-1">
+          <span class="text-xs font-medium text-zinc-400 uppercase tracking-wide">当前情绪</span>
           <span id="metric-emotion" class="text-base font-semibold tracking-tight">——</span>
         </div>
-        <div class="bg-surface rounded-card shadow-e1 p-4 flex flex-col gap-1">
-          <span class="text-xs font-medium text-gray-400 uppercase tracking-wide">能力</span>
+        <div class="metric-card bg-white border border-zinc-200 rounded-xl p-4 flex flex-col gap-1">
+          <span class="text-xs font-medium text-zinc-400 uppercase tracking-wide">能力</span>
           <span id="metric-capability" class="text-base font-semibold tracking-tight">——</span>
         </div>
-        <div class="bg-surface rounded-card shadow-e1 p-4 flex flex-col gap-1">
-          <span class="text-xs font-medium text-gray-400 uppercase tracking-wide">自言自语</span>
+        <div class="metric-card bg-white border border-zinc-200 rounded-xl p-4 flex flex-col gap-1">
+          <span class="text-xs font-medium text-zinc-400 uppercase tracking-wide">自言自语</span>
           <span id="metric-monologue" class="text-base font-semibold tracking-tight">——</span>
         </div>
-        <div class="bg-surface rounded-card shadow-e1 p-4 flex flex-col gap-1">
-          <span class="text-xs font-medium text-gray-400 uppercase tracking-wide">队列长度</span>
+        <div class="metric-card bg-white border border-zinc-200 rounded-xl p-4 flex flex-col gap-1">
+          <span class="text-xs font-medium text-zinc-400 uppercase tracking-wide">队列长度</span>
           <span id="metric-queue" class="text-base font-semibold tracking-tight">——</span>
         </div>
       </div>
 
       <!-- 自言自语控制 -->
       <div class="flex gap-2">
-        <button id="btn-mono-start" class="md-hover h-10 px-4 text-sm font-medium text-gray-600 bg-surface-100 rounded-btn hover:bg-gray-200 transition disabled:opacity-40 flex items-center gap-1.5">
-          <span class="material-symbols-outlined text-lg">psychiatry</span>启动自言自语
+        <button id="btn-mono-start" class="inline-flex items-center gap-1.5 h-9 px-4 text-sm font-medium text-zinc-600 bg-zinc-100 rounded-lg hover:bg-zinc-200 transition-colors disabled:opacity-40">
+          <span class="material-symbols-outlined text-base">psychiatry</span>启动自言自语
         </button>
-        <button id="btn-mono-stop" class="md-hover h-10 px-4 text-sm font-medium text-gray-700 bg-gray-100 rounded-btn hover:bg-gray-200 transition disabled:opacity-40 flex items-center gap-1.5">
-          <span class="material-symbols-outlined text-lg">stop_circle</span>停止自言自语
+        <button id="btn-mono-stop" class="inline-flex items-center gap-1.5 h-9 px-4 text-sm font-medium text-zinc-700 bg-zinc-100 rounded-lg hover:bg-zinc-200 transition-colors disabled:opacity-40">
+          <span class="material-symbols-outlined text-base">stop_circle</span>停止自言自语
         </button>
       </div>
 
       <!-- 管理员输入 -->
-      <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide">管理员输入</h3>
-      <div class="flex gap-2">
-        <input id="inject-input" type="text" placeholder="输入文字与 LLM 对话，或更正 ASR 识别…" autocomplete="off"
-          class="flex-1 h-11 px-4 text-sm border border-gray-200 rounded-btn outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition bg-surface" />
-        <button id="btn-inject" class="md-hover h-11 px-6 text-sm font-medium text-white bg-primary-600 rounded-btn shadow-e1 hover:bg-primary-700 hover:shadow-e2 transition disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5">
-          <span class="material-symbols-outlined">send</span>发送
-        </button>
+      <div>
+        <h3 class="text-xs font-semibold text-zinc-400 uppercase tracking-wide mb-2">管理员输入</h3>
+        <div class="flex gap-2">
+          <input id="inject-input" type="text" placeholder="输入文字与 LLM 对话，或更正 ASR 识别…" autocomplete="off"
+            class="flex-1 h-10 px-3.5 text-sm border border-zinc-200 rounded-lg bg-white outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition" />
+          <button id="btn-inject" class="inline-flex items-center gap-1.5 h-10 px-5 text-sm font-medium text-white bg-brand-600 rounded-lg hover:bg-brand-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
+            <span class="material-symbols-outlined">send</span>发送
+          </button>
+        </div>
       </div>
 
       <!-- 最近输入 -->
-      <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide">最近输入</h3>
-      <ul id="live-inputs" class="bg-surface rounded-card shadow-e1 divide-y divide-gray-100 overflow-hidden max-h-80 overflow-y-auto">
-        <li class="text-gray-400 italic text-sm text-center py-8">尚无</li>
-      </ul>
+      <div>
+        <h3 class="text-xs font-semibold text-zinc-400 uppercase tracking-wide mb-2">最近输入</h3>
+        <ul id="live-inputs" class="bg-white border border-zinc-200 rounded-xl divide-y divide-zinc-100 overflow-hidden max-h-80 overflow-y-auto">
+          <li class="text-zinc-400 italic text-sm text-center py-8">尚无</li>
+        </ul>
+      </div>
 
       <!-- 上一条回复 -->
-      <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide">上一条回复</h3>
-      <div id="live-last-reply" class="bg-surface rounded-card shadow-e1 p-5 text-sm leading-relaxed">
-        <p class="text-gray-400 italic m-0">尚无</p>
+      <div>
+        <h3 class="text-xs font-semibold text-zinc-400 uppercase tracking-wide mb-2">上一条回复</h3>
+        <div id="live-last-reply" class="bg-white border border-zinc-200 rounded-xl p-4 text-sm leading-relaxed">
+          <p class="text-zinc-400 italic m-0">尚无</p>
+        </div>
       </div>
 
       <!-- 配置卡片 -->
-      <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mt-2">配置（保存后重启服务生效）</h3>
+      <h3 class="text-xs font-semibold text-zinc-400 uppercase tracking-wide mt-2">配置（保存后重启服务生效）</h3>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
 
-        <!-- 弹幕 -->
-        <div class="bg-surface rounded-card shadow-e1 p-5 flex flex-col gap-3">
+        <!-- 弹幕配置 -->
+        <div class="bg-white border border-zinc-200 rounded-xl p-5 flex flex-col gap-3">
           <div class="flex items-center justify-between">
-            <h4 class="text-sm font-semibold text-gray-900">B 站弹幕</h4>
+            <h4 class="text-sm font-semibold text-zinc-900">B 站弹幕</h4>
             <div class="flex gap-1.5">
-              <button class="md-hover h-8 px-3 text-xs font-medium text-gray-500 bg-surface-100 rounded-btn hover:bg-gray-200 transition" data-cfg="danmaku" data-act="reload">刷新</button>
-              <button class="md-hover h-8 px-3 text-xs font-medium text-white bg-primary-600 rounded-btn shadow-e1 hover:bg-primary-700 transition" data-cfg="danmaku" data-act="save">保存</button>
+              <button class="cfg-btn h-8 px-3 text-xs font-medium text-zinc-500 bg-zinc-100 rounded-lg hover:bg-zinc-200 transition-colors" data-cfg="danmaku" data-act="reload">刷新</button>
+              <button class="cfg-btn h-8 px-3 text-xs font-medium text-white bg-brand-600 rounded-lg hover:bg-brand-700 transition-colors" data-cfg="danmaku" data-act="save">保存</button>
             </div>
           </div>
           <form id="form-danmaku" class="flex flex-col gap-3" autocomplete="off">
-            <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>房间号（长号）</span><input name="room_id" type="number" min="0" placeholder="如 23058" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" /></label>
-            <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>SESSDATA（可选）</span><input name="sessdata" type="password" placeholder="留空走游客模式" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" /></label>
-            <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>Admin UID 列表</span><input name="admin_uids" type="text" placeholder="逗号或空格分隔，如 12345, 67890" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" /></label>
+            <label class="flex flex-col gap-1.5 text-sm text-zinc-600"><span>房间号（长号）</span><input name="room_id" type="number" min="0" placeholder="如 23058" class="h-10 px-3.5 border border-zinc-200 rounded-lg text-sm bg-zinc-50 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition" /></label>
+            <label class="flex flex-col gap-1.5 text-sm text-zinc-600"><span>SESSDATA（可选）</span><input name="sessdata" type="password" placeholder="留空走游客模式" class="h-10 px-3.5 border border-zinc-200 rounded-lg text-sm bg-zinc-50 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition" /></label>
+            <label class="flex flex-col gap-1.5 text-sm text-zinc-600"><span>Admin UID 列表</span><input name="admin_uids" type="text" placeholder="逗号或空格分隔，如 12345, 67890" class="h-10 px-3.5 border border-zinc-200 rounded-lg text-sm bg-zinc-50 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition" /></label>
           </form>
           <p id="status-danmaku" class="text-sm min-h-[20px] m-0"></p>
         </div>
 
-        <!-- 音频输出 -->
-        <div class="bg-surface rounded-card shadow-e1 p-5 flex flex-col gap-3">
+        <!-- 音频输出配置 -->
+        <div class="bg-white border border-zinc-200 rounded-xl p-5 flex flex-col gap-3">
           <div class="flex items-center justify-between">
-            <h4 class="text-sm font-semibold text-gray-900">音频输出</h4>
+            <h4 class="text-sm font-semibold text-zinc-900">音频输出</h4>
             <div class="flex gap-1.5">
-              <button class="md-hover h-8 px-3 text-xs font-medium text-gray-500 bg-surface-100 rounded-btn hover:bg-gray-200 transition" data-cfg="live" data-act="reload">刷新</button>
-              <button class="md-hover h-8 px-3 text-xs font-medium text-white bg-primary-600 rounded-btn shadow-e1 hover:bg-primary-700 transition" data-cfg="live" data-act="save">保存</button>
+              <button class="cfg-btn h-8 px-3 text-xs font-medium text-zinc-500 bg-zinc-100 rounded-lg hover:bg-zinc-200 transition-colors" data-cfg="live" data-act="reload">刷新</button>
+              <button class="cfg-btn h-8 px-3 text-xs font-medium text-white bg-brand-600 rounded-lg hover:bg-brand-700 transition-colors" data-cfg="live" data-act="save">保存</button>
             </div>
           </div>
           <form id="form-live-cfg" class="flex flex-col gap-3" autocomplete="off">
-            <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>TTS 输出设备</span>
-              <select name="audio_output_device" id="sel-audio-output" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition">
+            <label class="flex flex-col gap-1.5 text-sm text-zinc-600"><span>TTS 输出设备</span>
+              <select name="audio_output_device" id="sel-audio-output" class="h-10 px-3.5 border border-zinc-200 rounded-lg text-sm bg-zinc-50 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition">
                 <option value="">系统默认扬声器</option>
               </select>
             </label>
@@ -229,96 +204,75 @@
           <p id="status-live-cfg" class="text-sm min-h-[20px] m-0"></p>
         </div>
 
-        <!-- 自言自语 -->
-        <div class="bg-surface rounded-card shadow-e1 p-5 flex flex-col gap-3">
+        <!-- 自言自语配置 -->
+        <div class="bg-white border border-zinc-200 rounded-xl p-5 flex flex-col gap-3">
           <div class="flex items-center justify-between">
-            <h4 class="text-sm font-semibold text-gray-900">自言自语</h4>
+            <h4 class="text-sm font-semibold text-zinc-900">自言自语</h4>
             <div class="flex gap-1.5">
-              <button class="md-hover h-8 px-3 text-xs font-medium text-gray-500 bg-surface-100 rounded-btn hover:bg-gray-200 transition" data-cfg="monologue" data-act="reload">刷新</button>
-              <button class="md-hover h-8 px-3 text-xs font-medium text-white bg-primary-600 rounded-btn shadow-e1 hover:bg-primary-700 transition" data-cfg="monologue" data-act="save">保存</button>
+              <button class="cfg-btn h-8 px-3 text-xs font-medium text-zinc-500 bg-zinc-100 rounded-lg hover:bg-zinc-200 transition-colors" data-cfg="monologue" data-act="reload">刷新</button>
+              <button class="cfg-btn h-8 px-3 text-xs font-medium text-white bg-brand-600 rounded-lg hover:bg-brand-700 transition-colors" data-cfg="monologue" data-act="save">保存</button>
             </div>
           </div>
           <form id="form-monologue" class="flex flex-col gap-3" autocomplete="off">
-            <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>启用</span><select name="enabled" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition"><option value="true">开</option><option value="false">关</option></select></label>
-            <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>空闲触发阈值（秒）</span><input name="idle_seconds" type="number" min="5" step="1" placeholder="如 30" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" /></label>
-            <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>抖动范围（秒）</span><input name="jitter_seconds" type="number" min="0" step="1" placeholder="如 10" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" /></label>
-            <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>历史轮次</span><input name="history_size" type="number" min="0" step="1" placeholder="如 3" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" /></label>
+            <label class="flex items-center gap-2 text-sm text-zinc-600 cursor-pointer"><input name="enabled" type="checkbox" class="w-4 h-4 rounded accent-brand-600" /><span>启用</span></label>
+            <label class="flex flex-col gap-1.5 text-sm text-zinc-600"><span>空闲触发秒数</span><input name="idle_seconds" type="number" min="5" step="1" class="h-10 px-3.5 border border-zinc-200 rounded-lg text-sm bg-zinc-50 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition" /></label>
+            <label class="flex flex-col gap-1.5 text-sm text-zinc-600"><span>抖动秒数（±）</span><input name="jitter_seconds" type="number" min="0" step="0.5" class="h-10 px-3.5 border border-zinc-200 rounded-lg text-sm bg-zinc-50 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition" /></label>
+            <label class="flex flex-col gap-1.5 text-sm text-zinc-600"><span>历史轮次</span><input name="history_size" type="number" min="0" class="h-10 px-3.5 border border-zinc-200 rounded-lg text-sm bg-zinc-50 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition" /></label>
           </form>
           <p id="status-monologue" class="text-sm min-h-[20px] m-0"></p>
         </div>
 
-        <!-- 动作 LLM -->
-        <div class="bg-surface rounded-card shadow-e1 p-5 flex flex-col gap-3">
-          <div class="flex items-center gap-2">
-            <h4 class="text-sm font-semibold text-gray-900">动作 LLM</h4>
-            <span class="text-xs text-gray-400">（MotionGenerator 独立模型）</span>
-            <div class="flex gap-1.5 ml-auto">
-              <button class="md-hover h-8 px-3 text-xs font-medium text-gray-500 bg-surface-100 rounded-btn hover:bg-gray-200 transition" data-cfg="motion" data-act="reload">刷新</button>
-              <button class="md-hover h-8 px-3 text-xs font-medium text-white bg-primary-600 rounded-btn shadow-e1 hover:bg-primary-700 transition" data-cfg="motion" data-act="save">保存</button>
-            </div>
-          </div>
-          <form id="form-motion" class="flex flex-col gap-3" autocomplete="off">
-            <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>API Base</span><input name="api_base" type="text" placeholder="https://api.deepseek.com" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" /></label>
-            <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>API Key</span>
-              <span class="relative"><input name="api_key" type="password" placeholder="留空则使用对话 LLM 的 key" class="w-full h-10 px-3 pr-10 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" />
-                <button type="button" class="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-primary-600 bg-transparent border-none cursor-pointer flex items-center" data-target="api_key" title="显示/隐藏"><span class="material-symbols-outlined text-lg">visibility</span></button>
-              </span>
-            </label>
-            <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>Model</span><input name="model" type="text" placeholder="deepseek-v4-pro" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" /></label>
-            <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>超时（秒）</span><input name="timeout" type="number" min="1" step="1" placeholder="10" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" /></label>
-            <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>动作刷新间隔（秒）</span><input name="motion_refresh_seconds" type="number" min="0.5" step="0.5" placeholder="3.0" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" /><span class="text-xs text-gray-400 mt-0.5">连续输入时距上次动作不足此值则跳过，避免动作抖动</span></label>
-          </form>
-          <p id="status-motion" class="text-sm min-h-[20px] m-0"></p>
-        </div>
-
-        <!-- 长期记忆 -->
-        <div class="bg-surface rounded-card shadow-e1 p-5 flex flex-col gap-3">
+        <!-- 记忆配置 -->
+        <div class="bg-white border border-zinc-200 rounded-xl p-5 flex flex-col gap-3">
           <div class="flex items-center justify-between">
-            <h4 class="text-sm font-semibold text-gray-900">长期记忆</h4>
+            <h4 class="text-sm font-semibold text-zinc-900">长期记忆</h4>
             <div class="flex gap-1.5">
-              <button class="md-hover h-8 px-3 text-xs font-medium text-gray-500 bg-surface-100 rounded-btn hover:bg-gray-200 transition" data-cfg="memory" data-act="reload">刷新</button>
-              <button class="md-hover h-8 px-3 text-xs font-medium text-white bg-primary-600 rounded-btn shadow-e1 hover:bg-primary-700 transition" data-cfg="memory" data-act="save">保存</button>
+              <button class="cfg-btn h-8 px-3 text-xs font-medium text-zinc-500 bg-zinc-100 rounded-lg hover:bg-zinc-200 transition-colors" data-cfg="memory" data-act="reload">刷新</button>
+              <button class="cfg-btn h-8 px-3 text-xs font-medium text-white bg-brand-600 rounded-lg hover:bg-brand-700 transition-colors" data-cfg="memory" data-act="save">保存</button>
             </div>
           </div>
           <form id="form-memory" class="flex flex-col gap-3" autocomplete="off">
-            <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>启用（需配 MilvusMemory 插件）</span><select name="enabled" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition"><option value="true">开</option><option value="false">关</option></select></label>
-            <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>短期窗口轮次</span><input name="history_turns" type="number" min="0" step="1" placeholder="如 6" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" /></label>
-            <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>召回 top_k</span><input name="recall_top_k" type="number" min="1" step="1" placeholder="如 5" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" /></label>
-            <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>召回相似度阈值（0~1）</span><input name="recall_threshold" type="number" min="0" max="1" step="0.05" placeholder="如 0.6" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" /></label>
-            <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>召回最大字符</span><input name="recall_max_chars" type="number" min="0" step="50" placeholder="如 600" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" /></label>
-            <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>每轮刷新召回缓存</span><select name="recall_refresh_on_turn" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition"><option value="true">开</option><option value="false">关</option></select></label>
-            <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>auto_pick（LLM 后处理判断写入）</span><select name="auto_pick_enabled" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition"><option value="true">开</option><option value="false">关</option></select></label>
-            <div class="text-xs font-semibold text-primary-600 uppercase tracking-wider pt-3 mt-1 border-t border-primary-100">L2 中期 JSONL 层</div>
-            <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>存储目录</span><input name="data_dir" type="text" placeholder="data/memory" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" /></label>
-            <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>压缩触发阈值（轮次）</span><input name="l2_compress_after_turns" type="number" min="5" step="1" placeholder="如 20" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" /></label>
-            <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>晋升最小年龄（天）</span><input name="l2_promotion_min_age_days" type="number" min="0" step="0.5" placeholder="如 1.0" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" /></label>
+            <label class="flex items-center gap-2 text-sm text-zinc-600 cursor-pointer"><input name="enabled" type="checkbox" class="w-4 h-4 rounded accent-brand-600" /><span>启用</span></label>
+            <div class="grid grid-cols-2 gap-3">
+              <label class="flex flex-col gap-1.5 text-sm text-zinc-600"><span>短期窗口（轮）</span><input name="history_turns" type="number" min="0" class="h-10 px-3.5 border border-zinc-200 rounded-lg text-sm bg-zinc-50 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition" /></label>
+              <label class="flex flex-col gap-1.5 text-sm text-zinc-600"><span>召回 Top-K</span><input name="recall_top_k" type="number" min="1" class="h-10 px-3.5 border border-zinc-200 rounded-lg text-sm bg-zinc-50 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition" /></label>
+              <label class="flex flex-col gap-1.5 text-sm text-zinc-600"><span>召回阈值</span><input name="recall_threshold" type="number" min="0" max="1" step="0.05" class="h-10 px-3.5 border border-zinc-200 rounded-lg text-sm bg-zinc-50 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition" /></label>
+              <label class="flex flex-col gap-1.5 text-sm text-zinc-600"><span>最大拼入字符</span><input name="recall_max_chars" type="number" min="0" class="h-10 px-3.5 border border-zinc-200 rounded-lg text-sm bg-zinc-50 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition" /></label>
+            </div>
+            <label class="flex items-center gap-2 text-sm text-zinc-600 cursor-pointer"><input name="recall_refresh_on_turn" type="checkbox" class="w-4 h-4 rounded accent-brand-600" checked /><span>每轮刷新召回缓存</span></label>
+            <label class="flex items-center gap-2 text-sm text-zinc-600 cursor-pointer"><input name="auto_pick_enabled" type="checkbox" class="w-4 h-4 rounded accent-brand-600" /><span>LLM 后处理判断</span></label>
           </form>
-          <p id="status-memory" class="text-sm min-h-[20px] m-0"></p>
+          <p id="status-memory-cfg" class="text-sm min-h-[20px] m-0"></p>
         </div>
 
-        <!-- ASR -->
-        <div class="md:col-span-2 bg-surface rounded-card shadow-e1 p-5 flex flex-col gap-3">
+        <!-- ASR 配置 -->
+        <div class="bg-white border border-zinc-200 rounded-xl p-5 flex flex-col gap-3 md:col-span-2">
           <div class="flex items-center justify-between">
-            <h4 class="text-sm font-semibold text-gray-900">ASR 引擎</h4>
+            <h4 class="text-sm font-semibold text-zinc-900">ASR 语音识别</h4>
             <div class="flex gap-1.5">
-              <button class="md-hover h-8 px-3 text-xs font-medium text-gray-500 bg-surface-100 rounded-btn hover:bg-gray-200 transition" data-cfg="asr" data-act="reload">刷新</button>
-              <button class="md-hover h-8 px-3 text-xs font-medium text-white bg-primary-600 rounded-btn shadow-e1 hover:bg-primary-700 transition" data-cfg="asr" data-act="save">保存</button>
+              <button class="cfg-btn h-8 px-3 text-xs font-medium text-zinc-500 bg-zinc-100 rounded-lg hover:bg-zinc-200 transition-colors" data-cfg="asr" data-act="reload">刷新</button>
+              <button class="cfg-btn h-8 px-3 text-xs font-medium text-white bg-brand-600 rounded-lg hover:bg-brand-700 transition-colors" data-cfg="asr" data-act="save">保存</button>
             </div>
           </div>
           <form id="form-asr" class="flex flex-col gap-3" autocomplete="off">
-            <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>实现</span><select name="impl" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition"><option value="mock">Mock（占位）</option><option value="whisper">faster-whisper（本地）</option></select></label>
+            <label class="flex flex-col gap-1.5 text-sm text-zinc-600"><span>实现</span>
+              <select name="impl" class="h-10 px-3.5 border border-zinc-200 rounded-lg text-sm bg-zinc-50 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition">
+                <option value="mock">Mock（占位）</option>
+                <option value="whisper">faster-whisper（本地）</option>
+              </select>
+            </label>
             <div id="asr-whisper-params" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3" hidden>
-              <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>模型大小</span><select name="model_size" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition"><option value="tiny">tiny</option><option value="base">base</option><option value="small">small</option><option value="medium">medium</option><option value="large-v3">large-v3</option></select></label>
-              <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>设备</span><select name="device" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition"><option value="cuda">cuda</option><option value="cpu">cpu</option></select></label>
-              <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>compute_type</span><input name="compute_type" type="text" placeholder="float16 / int8" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" /></label>
-              <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>语言</span><input name="language" type="text" placeholder="zh / en / ja..." class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" /></label>
-              <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>麦克风</span><input name="input_device" type="text" placeholder="留空=系统默认" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" /></label>
-              <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>VAD 严格度（0~3）</span><input name="vad_aggressiveness" type="number" min="0" max="3" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" /></label>
-              <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>静音判句阈值（ms）</span><input name="silence_ms" type="number" min="100" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" /></label>
-              <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>最短一句（ms）</span><input name="min_speech_ms" type="number" min="100" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" /></label>
-              <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>ModelScope 仓库 ID</span><input name="model_repo" type="text" placeholder="XXXXRT/faster-whisper" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" /></label>
-              <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>本地模型目录（可空）</span><input name="model_path" type="text" placeholder="留空则按 model_repo 下载" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" /></label>
-              <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>下载缓存目录（可空）</span><input name="cache_dir" type="text" placeholder="留空=models/asr_fast_whisper" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" /></label>
+              <label class="flex flex-col gap-1.5 text-sm text-zinc-600"><span>模型大小</span><select name="model_size" class="h-10 px-3.5 border border-zinc-200 rounded-lg text-sm bg-zinc-50 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition"><option value="tiny">tiny</option><option value="base">base</option><option value="small">small</option><option value="medium">medium</option><option value="large-v3">large-v3</option></select></label>
+              <label class="flex flex-col gap-1.5 text-sm text-zinc-600"><span>设备</span><select name="device" class="h-10 px-3.5 border border-zinc-200 rounded-lg text-sm bg-zinc-50 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition"><option value="cuda">cuda</option><option value="cpu">cpu</option></select></label>
+              <label class="flex flex-col gap-1.5 text-sm text-zinc-600"><span>compute_type</span><input name="compute_type" type="text" placeholder="float16 / int8" class="h-10 px-3.5 border border-zinc-200 rounded-lg text-sm bg-zinc-50 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition" /></label>
+              <label class="flex flex-col gap-1.5 text-sm text-zinc-600"><span>语言</span><input name="language" type="text" placeholder="zh / en / ja..." class="h-10 px-3.5 border border-zinc-200 rounded-lg text-sm bg-zinc-50 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition" /></label>
+              <label class="flex flex-col gap-1.5 text-sm text-zinc-600"><span>麦克风</span><input name="input_device" type="text" placeholder="留空=系统默认" class="h-10 px-3.5 border border-zinc-200 rounded-lg text-sm bg-zinc-50 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition" /></label>
+              <label class="flex flex-col gap-1.5 text-sm text-zinc-600"><span>VAD 严格度（0~3）</span><input name="vad_aggressiveness" type="number" min="0" max="3" class="h-10 px-3.5 border border-zinc-200 rounded-lg text-sm bg-zinc-50 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition" /></label>
+              <label class="flex flex-col gap-1.5 text-sm text-zinc-600"><span>静音判句阈值（ms）</span><input name="silence_ms" type="number" min="100" class="h-10 px-3.5 border border-zinc-200 rounded-lg text-sm bg-zinc-50 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition" /></label>
+              <label class="flex flex-col gap-1.5 text-sm text-zinc-600"><span>最短一句（ms）</span><input name="min_speech_ms" type="number" min="100" class="h-10 px-3.5 border border-zinc-200 rounded-lg text-sm bg-zinc-50 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition" /></label>
+              <label class="flex flex-col gap-1.5 text-sm text-zinc-600"><span>ModelScope 仓库 ID</span><input name="model_repo" type="text" placeholder="XXXXRT/faster-whisper" class="h-10 px-3.5 border border-zinc-200 rounded-lg text-sm bg-zinc-50 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition" /></label>
+              <label class="flex flex-col gap-1.5 text-sm text-zinc-600"><span>本地模型目录（可空）</span><input name="model_path" type="text" placeholder="留空则按 model_repo 下载" class="h-10 px-3.5 border border-zinc-200 rounded-lg text-sm bg-zinc-50 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition" /></label>
+              <label class="flex flex-col gap-1.5 text-sm text-zinc-600"><span>下载缓存目录（可空）</span><input name="cache_dir" type="text" placeholder="留空=models/asr_fast_whisper" class="h-10 px-3.5 border border-zinc-200 rounded-lg text-sm bg-zinc-50 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition" /></label>
             </div>
           </form>
           <p id="status-asr" class="text-sm min-h-[20px] m-0"></p>
@@ -326,90 +280,90 @@
       </div>
     </section>
 
-    <!-- ======================== 插件 ======================== -->
-    <section id="panel-plugins" class="panel hidden space-y-5">
+    <!-- ============================== 插件面板 ============================== -->
+    <section id="panel-plugins" class="panel hidden space-y-4">
       <div class="flex items-center justify-between">
-        <h2 class="text-xl font-medium text-gray-900">已注册插件</h2>
-        <button id="btn-reload-plugins" class="md-hover h-10 px-4 text-sm font-medium text-gray-600 bg-surface-100 rounded-btn hover:bg-gray-200 transition flex items-center gap-1.5">
-          <span class="material-symbols-outlined text-lg">refresh</span>刷新
+        <h2 class="text-lg font-semibold text-zinc-900">已注册插件</h2>
+        <button id="btn-reload-plugins" class="inline-flex items-center gap-1.5 h-9 px-4 text-sm font-medium text-zinc-600 bg-zinc-100 rounded-lg hover:bg-zinc-200 transition-colors">
+          <span class="material-symbols-outlined text-base">refresh</span>刷新
         </button>
       </div>
       <div id="plugin-list"></div>
     </section>
 
-    <!-- ======================== LLM 配置 ======================== -->
-    <section id="panel-llm" class="panel hidden space-y-5">
+    <!-- ============================== LLM 配置面板 ============================== -->
+    <section id="panel-llm" class="panel hidden space-y-4">
       <div class="flex items-center justify-between">
-        <h2 class="text-xl font-medium text-gray-900">LLM 配置</h2>
+        <h2 class="text-lg font-semibold text-zinc-900">LLM 配置</h2>
         <div class="flex gap-2">
-          <button id="btn-reload-llm" class="md-hover h-10 px-4 text-sm font-medium text-gray-600 bg-surface-100 rounded-btn hover:bg-gray-200 transition flex items-center gap-1.5">
-            <span class="material-symbols-outlined text-lg">refresh</span>重新加载
+          <button id="btn-reload-llm" class="inline-flex items-center gap-1.5 h-9 px-4 text-sm font-medium text-zinc-600 bg-zinc-100 rounded-lg hover:bg-zinc-200 transition-colors">
+            <span class="material-symbols-outlined text-base">refresh</span>重新加载
           </button>
-          <button id="btn-save-llm" class="md-hover h-10 px-5 text-sm font-medium text-white bg-primary-600 rounded-btn shadow-e1 hover:bg-primary-700 hover:shadow-e2 transition flex items-center gap-1.5">
-            <span class="material-symbols-outlined text-lg">save</span>保存
+          <button id="btn-save-llm" class="inline-flex items-center gap-1.5 h-9 px-5 text-sm font-medium text-white bg-brand-600 rounded-lg hover:bg-brand-700 transition-colors">
+            <span class="material-symbols-outlined text-base">save</span>保存
           </button>
         </div>
       </div>
-      <form id="form-llm" class="bg-surface rounded-card shadow-e1 p-6 flex flex-col gap-4" autocomplete="off">
-        <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>API Base</span><input name="api_base" type="text" placeholder="https://api.deepseek.com" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" /></label>
-        <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>API Key</span>
-          <span class="relative"><input name="api_key" type="password" placeholder="sk-..." class="w-full h-10 px-3 pr-10 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" />
-            <button type="button" id="btn-toggle-apikey" class="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-primary-600 bg-transparent border-none cursor-pointer flex items-center" title="显示/隐藏"><span class="material-symbols-outlined text-lg">visibility</span></button>
+      <form id="form-llm" class="bg-white border border-zinc-200 rounded-xl p-5 flex flex-col gap-4" autocomplete="off">
+        <label class="flex flex-col gap-1.5 text-sm text-zinc-600"><span>API Base</span><input name="api_base" type="text" placeholder="https://api.deepseek.com" class="h-10 px-3.5 border border-zinc-200 rounded-lg text-sm bg-zinc-50 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition" /></label>
+        <label class="flex flex-col gap-1.5 text-sm text-zinc-600"><span>API Key</span>
+          <span class="relative"><input name="api_key" type="password" placeholder="sk-..." class="w-full h-10 px-3.5 pr-10 border border-zinc-200 rounded-lg text-sm bg-zinc-50 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition" />
+            <button type="button" id="btn-toggle-apikey" class="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-brand-600 bg-transparent border-none cursor-pointer flex items-center" title="显示/隐藏"><span class="material-symbols-outlined text-lg">visibility</span></button>
           </span>
         </label>
-        <label class="flex flex-col gap-1.5 text-sm text-gray-600"><span>Model</span><input name="model" type="text" placeholder="deepseek-v4-pro" class="h-10 px-3 border border-gray-200 rounded-btn text-sm bg-surface-50 outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" /></label>
+        <label class="flex flex-col gap-1.5 text-sm text-zinc-600"><span>Model</span><input name="model" type="text" placeholder="deepseek-v4-pro" class="h-10 px-3.5 border border-zinc-200 rounded-lg text-sm bg-zinc-50 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition" /></label>
       </form>
       <p id="status-llm" class="text-sm min-h-[20px]"></p>
     </section>
 
-    <!-- ======================== 人设配置 ======================== -->
+    <!-- ============================== 人设配置面板 ============================== -->
     <section id="panel-persona" class="panel hidden space-y-4">
       <div class="flex items-center justify-between">
-        <h2 class="text-xl font-medium text-gray-900">人设配置</h2>
+        <h2 class="text-lg font-semibold text-zinc-900">人设配置</h2>
         <div class="flex gap-2">
-          <button id="btn-reload-persona" class="md-hover h-10 px-4 text-sm font-medium text-gray-600 bg-surface-100 rounded-btn hover:bg-gray-200 transition flex items-center gap-1.5">
-            <span class="material-symbols-outlined text-lg">refresh</span>重新加载
+          <button id="btn-reload-persona" class="inline-flex items-center gap-1.5 h-9 px-4 text-sm font-medium text-zinc-600 bg-zinc-100 rounded-lg hover:bg-zinc-200 transition-colors">
+            <span class="material-symbols-outlined text-base">refresh</span>重新加载
           </button>
-          <button id="btn-format-persona" class="md-hover h-10 px-4 text-sm font-medium text-gray-600 bg-surface-100 rounded-btn hover:bg-gray-200 transition flex items-center gap-1.5">
-            <span class="material-symbols-outlined text-lg">code</span>格式化 JSON
+          <button id="btn-format-persona" class="inline-flex items-center gap-1.5 h-9 px-4 text-sm font-medium text-zinc-600 bg-zinc-100 rounded-lg hover:bg-zinc-200 transition-colors">
+            <span class="material-symbols-outlined text-base">code</span>格式化 JSON
           </button>
-          <button id="btn-save-persona" class="md-hover h-10 px-5 text-sm font-medium text-white bg-primary-600 rounded-btn shadow-e1 hover:bg-primary-700 hover:shadow-e2 transition flex items-center gap-1.5">
-            <span class="material-symbols-outlined text-lg">save</span>保存
+          <button id="btn-save-persona" class="inline-flex items-center gap-1.5 h-9 px-5 text-sm font-medium text-white bg-brand-600 rounded-lg hover:bg-brand-700 transition-colors">
+            <span class="material-symbols-outlined text-base">save</span>保存
           </button>
         </div>
       </div>
-      <p class="text-sm text-gray-400">直接编辑 JSON。结构包含 identity / language_style / output_format / behavior_patterns / knowledge_domains。</p>
+      <p class="text-sm text-zinc-400">直接编辑 JSON。结构包含 identity / language_style / output_format / behavior_patterns / knowledge_domains。</p>
       <textarea id="persona-editor" spellcheck="false" placeholder="{...}"
-        class="w-full min-h-[480px] p-5 border border-gray-200 rounded-card font-mono text-sm leading-relaxed bg-surface outline-none resize-y focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition"></textarea>
+        class="w-full min-h-[480px] p-4 border border-zinc-200 rounded-xl font-mono text-sm leading-relaxed bg-white outline-none resize-y focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition"></textarea>
       <p id="status-persona" class="text-sm min-h-[20px]"></p>
     </section>
 
-    <!-- ======================== 记忆管理 ======================== -->
+    <!-- ============================== 记忆管理面板 ============================== -->
     <section id="panel-memory" class="panel hidden space-y-4">
       <div class="flex items-center justify-between">
-        <h2 class="text-xl font-medium text-gray-900">记忆管理</h2>
+        <h2 class="text-lg font-semibold text-zinc-900">记忆管理</h2>
         <div class="flex gap-2">
-          <button id="btn-reload-memory" class="md-hover h-10 px-4 text-sm font-medium text-gray-600 bg-surface-100 rounded-btn hover:bg-gray-200 transition flex items-center gap-1.5">
-            <span class="material-symbols-outlined text-lg">refresh</span>刷新
+          <button id="btn-reload-memory" class="inline-flex items-center gap-1.5 h-9 px-4 text-sm font-medium text-zinc-600 bg-zinc-100 rounded-lg hover:bg-zinc-200 transition-colors">
+            <span class="material-symbols-outlined text-base">refresh</span>刷新
           </button>
-          <button id="btn-add-memory" class="md-hover h-10 px-5 text-sm font-medium text-white bg-primary-600 rounded-btn shadow-e1 hover:bg-primary-700 hover:shadow-e2 transition flex items-center gap-1.5">
-            <span class="material-symbols-outlined text-lg">add</span>新增
+          <button id="btn-add-memory" class="inline-flex items-center gap-1.5 h-9 px-5 text-sm font-medium text-white bg-brand-600 rounded-lg hover:bg-brand-700 transition-colors">
+            <span class="material-symbols-outlined text-base">add</span>新增
           </button>
-          <button id="btn-clear-memory" class="md-hover h-10 px-5 text-sm font-medium text-red-600 bg-red-50 rounded-btn hover:bg-red-100 transition flex items-center gap-1.5">
-            <span class="material-symbols-outlined text-lg">delete_sweep</span>清空全部
+          <button id="btn-clear-memory" class="inline-flex items-center gap-1.5 h-9 px-5 text-sm font-medium text-red-600 bg-red-50 rounded-lg hover:bg-red-100 transition-colors">
+            <span class="material-symbols-outlined text-base">delete_sweep</span>清空全部
           </button>
         </div>
       </div>
 
       <!-- L2 操作栏 -->
-      <div class="flex items-center gap-2 flex-wrap p-3 bg-primary-50 rounded-card">
-        <span class="text-xs font-semibold text-primary-600 uppercase tracking-wide mr-1">L2 中期层</span>
-        <button id="btn-mem-stats" class="md-hover h-8 px-3 text-xs font-medium text-gray-600 bg-surface rounded-btn shadow-e1 hover:bg-gray-50 transition flex items-center gap-1"><span class="material-symbols-outlined text-base">bar_chart</span>统计</button>
-        <button id="btn-mem-compress" class="md-hover h-8 px-3 text-xs font-medium text-gray-600 bg-surface rounded-btn shadow-e1 hover:bg-gray-50 transition flex items-center gap-1"><span class="material-symbols-outlined text-base">compress</span>压缩</button>
-        <button id="btn-mem-promote" class="md-hover h-8 px-3 text-xs font-medium text-gray-600 bg-surface rounded-btn shadow-e1 hover:bg-gray-50 transition flex items-center gap-1"><span class="material-symbols-outlined text-base">trending_up</span>晋升</button>
-        <button id="btn-mem-rebuild" class="md-hover h-8 px-3 text-xs font-medium text-gray-600 bg-surface rounded-btn shadow-e1 hover:bg-gray-50 transition flex items-center gap-1"><span class="material-symbols-outlined text-base">restart_alt</span>重建索引</button>
-        <button id="btn-mem-archive" class="md-hover h-8 px-3 text-xs font-medium text-gray-600 bg-surface rounded-btn shadow-e1 hover:bg-gray-50 transition flex items-center gap-1"><span class="material-symbols-outlined text-base">archive</span>归档</button>
-        <span class="text-xs text-gray-400 ml-auto hidden sm:inline">压缩=对话→事实卡 | 晋升=事实→向量库</span>
+      <div class="flex items-center gap-2 flex-wrap p-3 bg-brand-50 rounded-xl">
+        <span class="text-xs font-semibold text-brand-600 uppercase tracking-wide mr-1">L2 中期层</span>
+        <button id="btn-mem-stats" class="inline-flex items-center gap-1 h-8 px-3 text-xs font-medium text-zinc-600 bg-white border border-zinc-200 rounded-lg hover:bg-zinc-50 transition-colors"><span class="material-symbols-outlined text-base">bar_chart</span>统计</button>
+        <button id="btn-mem-compress" class="inline-flex items-center gap-1 h-8 px-3 text-xs font-medium text-zinc-600 bg-white border border-zinc-200 rounded-lg hover:bg-zinc-50 transition-colors"><span class="material-symbols-outlined text-base">compress</span>压缩</button>
+        <button id="btn-mem-promote" class="inline-flex items-center gap-1 h-8 px-3 text-xs font-medium text-zinc-600 bg-white border border-zinc-200 rounded-lg hover:bg-zinc-50 transition-colors"><span class="material-symbols-outlined text-base">trending_up</span>晋升</button>
+        <button id="btn-mem-rebuild" class="inline-flex items-center gap-1 h-8 px-3 text-xs font-medium text-zinc-600 bg-white border border-zinc-200 rounded-lg hover:bg-zinc-50 transition-colors"><span class="material-symbols-outlined text-base">restart_alt</span>重建索引</button>
+        <button id="btn-mem-archive" class="inline-flex items-center gap-1 h-8 px-3 text-xs font-medium text-zinc-600 bg-white border border-zinc-200 rounded-lg hover:bg-zinc-50 transition-colors"><span class="material-symbols-outlined text-base">archive</span>归档</button>
+        <span class="text-xs text-zinc-400 ml-auto hidden sm:inline">压缩=对话→事实卡 | 晋升=事实→向量库</span>
       </div>
 
       <!-- 统计 -->
@@ -418,42 +372,42 @@
       <!-- 搜索 -->
       <div class="flex gap-2">
         <input id="memory-search-input" type="text" placeholder="搜索记忆（语义检索）…"
-          class="flex-1 h-11 px-4 text-sm border border-gray-200 rounded-btn bg-surface outline-none focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition" />
-        <button id="btn-search-memory" class="md-hover h-11 px-5 text-sm font-medium text-gray-600 bg-surface-100 rounded-btn hover:bg-gray-200 transition flex items-center gap-1.5">
+          class="flex-1 h-10 px-3.5 text-sm border border-zinc-200 rounded-lg bg-white outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition" />
+        <button id="btn-search-memory" class="inline-flex items-center gap-1.5 h-10 px-5 text-sm font-medium text-zinc-600 bg-zinc-100 rounded-lg hover:bg-zinc-200 transition-colors">
           <span class="material-symbols-outlined text-lg">search</span>搜索
         </button>
       </div>
       <p id="status-memory-mgmt" class="text-sm min-h-[20px]"></p>
 
       <!-- 记忆列表 -->
-      <div class="bg-surface rounded-card shadow-e1 overflow-hidden">
+      <div class="bg-white border border-zinc-200 rounded-xl overflow-hidden">
         <table class="w-full border-collapse text-sm" id="memory-table">
           <thead>
-            <tr class="bg-surface-100">
-              <th class="text-left px-4 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wide w-[60px]">ID</th>
-              <th class="text-left px-4 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wide">内容</th>
-              <th class="text-left px-4 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wide w-20">类型</th>
-              <th class="text-left px-4 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wide w-20">来源</th>
-              <th class="text-left px-4 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wide w-[100px]">时间</th>
-              <th class="text-left px-4 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wide w-[90px]">操作</th>
+            <tr class="bg-zinc-50">
+              <th class="text-left px-4 py-3 text-xs font-semibold text-zinc-400 uppercase tracking-wide w-[60px]">ID</th>
+              <th class="text-left px-4 py-3 text-xs font-semibold text-zinc-400 uppercase tracking-wide">内容</th>
+              <th class="text-left px-4 py-3 text-xs font-semibold text-zinc-400 uppercase tracking-wide w-20">类型</th>
+              <th class="text-left px-4 py-3 text-xs font-semibold text-zinc-400 uppercase tracking-wide w-20">来源</th>
+              <th class="text-left px-4 py-3 text-xs font-semibold text-zinc-400 uppercase tracking-wide w-[100px]">时间</th>
+              <th class="text-left px-4 py-3 text-xs font-semibold text-zinc-400 uppercase tracking-wide w-[90px]">操作</th>
             </tr>
           </thead>
-          <tbody id="memory-tbody" class="divide-y divide-gray-100">
-            <tr><td colspan="6" class="text-center text-gray-400 italic py-10">加载中…</td></tr>
+          <tbody id="memory-tbody" class="divide-y divide-zinc-100">
+            <tr><td colspan="6" class="text-center text-zinc-400 italic py-10">加载中…</td></tr>
           </tbody>
         </table>
       </div>
 
-      <!-- Modal -->
-      <div id="modal-overlay" class="hidden fixed inset-0 z-50 flex items-center justify-center" style="background:rgba(0,0,0,.4);backdrop-filter:blur(2px)">
-        <div class="bg-surface rounded-2xl shadow-e3 p-6 w-[520px] max-w-[92vw]">
-          <h3 id="modal-title" class="text-base font-medium text-gray-900 mb-4">编辑记忆</h3>
+      <!-- 编辑 Modal -->
+      <div id="modal-overlay" class="hidden fixed inset-0 z-50 flex items-center justify-center" style="background:rgba(0,0,0,.35);backdrop-filter:blur(4px)">
+        <div class="bg-white rounded-2xl p-6 w-[520px] max-w-[92vw] border border-zinc-200">
+          <h3 id="modal-title" class="text-base font-semibold text-zinc-900 mb-4">编辑记忆</h3>
           <textarea id="modal-editor" rows="4" placeholder="记忆内容…"
-            class="w-full px-4 py-3 border border-gray-200 rounded-btn text-sm leading-relaxed bg-surface-50 outline-none resize-y focus:border-primary-600 focus:ring-2 focus:ring-primary-100 transition"></textarea>
+            class="w-full px-3.5 py-3 border border-zinc-200 rounded-lg text-sm leading-relaxed bg-zinc-50 outline-none resize-y focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition"></textarea>
           <p id="status-modal" class="text-sm min-h-[20px] my-2"></p>
           <div class="flex gap-2 justify-end mt-2">
-            <button id="btn-modal-cancel" class="md-hover h-10 px-5 text-sm font-medium text-gray-600 bg-surface-100 rounded-btn hover:bg-gray-200 transition">取消</button>
-            <button id="btn-modal-save" class="md-hover h-10 px-5 text-sm font-medium text-white bg-primary-600 rounded-btn shadow-e1 hover:bg-primary-700 transition disabled:opacity-40">保存</button>
+            <button id="btn-modal-cancel" class="h-10 px-5 text-sm font-medium text-zinc-600 bg-zinc-100 rounded-lg hover:bg-zinc-200 transition-colors">取消</button>
+            <button id="btn-modal-save" class="h-10 px-5 text-sm font-medium text-white bg-brand-600 rounded-lg hover:bg-brand-700 transition-colors disabled:opacity-40">保存</button>
           </div>
         </div>
       </div>

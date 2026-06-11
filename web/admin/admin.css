@@ -1,9 +1,0 @@
-/* 管理后台样式 — 已迁移至 Tailwind CSS（CDN）
- *
- * 本文件的全部样式已由 index.html 内联 Tailwind CDN + admin.js 内 Tailwind 工具类替代。
- * 保留此文件仅为向后兼容（旧浏览器缓存可能仍请求它），内容为空。
- *
- * 如需修改样式，请编辑：
- *   - index.html 中的 tailwind.config 与 <style> 块（品牌色、动画）
- *   - admin.js 中的动态 className（按钮、标签、状态颜色等）
- */
